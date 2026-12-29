@@ -28,6 +28,7 @@ internal static class Program
         Run("PrisonerTankWorkRules gates prisoner tanker jobs on safety, health, and breaking state", TestPrisonerTankWorkRules);
         Run("PipeNetTransferRules prevents VENP spoilage, excludes Feeder pump-back, and enforces cooldown hysteresis", TestPipeNetTransferRules);
         Run("EqualMilkingRules gates hand vs machine milking and resolves multi-net EM containers", TestEqualMilkingRules);
+        Run("HoseVisualModel maps liquid colors, gates active hose jobs, and evaluates Bezier sag", TestHoseVisualModel);
 
         Console.WriteLine();
         Console.WriteLine($"HumanTanker.Tests: {_passed} passed, {_failed} failed.");
@@ -622,5 +623,25 @@ internal static class Program
         AssertEqual(true, EqualMilkingRules.ShouldIncludePipeComp(buildingHasAnyEndpointComp: true, compIsEndpointComp: true), "Includes active tap/storage endpoint comp");
         AssertEqual(false, EqualMilkingRules.ShouldIncludePipeComp(buildingHasAnyEndpointComp: true, compIsEndpointComp: false), "Ignores passive pass-through comp on EM_MilkTap");
         AssertEqual(true, EqualMilkingRules.ShouldIncludePipeComp(buildingHasAnyEndpointComp: false, compIsEndpointComp: false), "Allows bare CompResource on VENP Tap/Dripper");
+    }
+
+    private static void TestHoseVisualModel()
+    {
+        HoseColor chemfuel = HoseVisualModel.GetLiquidColor("Chemfuel");
+        HoseColor milk = HoseVisualModel.GetLiquidColor("Milk");
+        HoseColor hemogen = HoseVisualModel.GetLiquidColor("HemogenPack");
+        AssertEqual(true, chemfuel != milk && milk != hemogen, "Distinct liquid hose colors");
+
+        AssertEqual(true, HoseVisualModel.ShouldRenderHose(true, "HumanTanker_PumpToPipeNet", pawnIsMoving: false, distanceSquared: 2.0f), "Renders when stationary and in reach");
+        AssertEqual(false, HoseVisualModel.ShouldRenderHose(true, "HumanTanker_PumpToPipeNet", pawnIsMoving: true, distanceSquared: 2.0f), "Hidden while walking");
+        AssertEqual(false, HoseVisualModel.ShouldRenderHose(true, "HumanTanker_PumpToPipeNet", pawnIsMoving: false, distanceSquared: 25.0f), "Hidden when target out of reach");
+        AssertEqual(false, HoseVisualModel.ShouldRenderHose(true, "HaulToCell", pawnIsMoving: false, distanceSquared: 1.0f), "Hidden on unrelated jobs");
+
+        Point2D p0 = new(0f, 0f);
+        Point2D p2 = new(2f, 0f);
+        Point2D ctrl = HoseVisualModel.ComputeSagControlPoint(p0, p2, sag: 0.4f);
+        Point2D mid = HoseVisualModel.EvaluateQuadraticBezier(p0, ctrl, p2, 0.5f);
+        AssertNear(1f, mid.X, 0.001f, "Bezier midpoint X");
+        AssertEqual(true, mid.Z < 0f, "Bezier midpoint sags downward");
     }
 }

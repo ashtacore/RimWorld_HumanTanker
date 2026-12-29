@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using HumanTanker.Core;
 using HumanTanker.Mod;
+using HumanTanker.Rendering;
 using HumanTanker.Storage;
 using RimWorld;
 using Verse;
@@ -611,7 +612,7 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
         {
             defaultLabel = "Vent tank",
             defaultDesc = "Rapidly dump stored liquid from the internal tank onto the floor.",
-            icon = TexButton.Drop,
+            icon = HumanTankerTextures.VentGizmoIcon,
             action = () =>
             {
                 if (!CanEmergencyVentNow())
