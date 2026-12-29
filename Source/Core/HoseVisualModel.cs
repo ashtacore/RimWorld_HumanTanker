@@ -75,11 +75,12 @@ public static class HoseVisualModel
     public static bool ShouldRenderHose(
         bool pawnHasTankOrVatTarget,
         string? jobDefName,
+        bool isInActiveTransferToil,
         bool pawnIsMoving,
         float distanceSquared,
         float maxReachSquared = DefaultMaxHoseReachSquared)
     {
-        if (!pawnHasTankOrVatTarget || pawnIsMoving || !IsTankHoseJob(jobDefName))
+        if (!pawnHasTankOrVatTarget || !isInActiveTransferToil || pawnIsMoving || !IsTankHoseJob(jobDefName))
         {
             return false;
         }

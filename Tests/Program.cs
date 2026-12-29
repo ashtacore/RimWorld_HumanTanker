@@ -629,19 +629,33 @@ internal static class Program
     {
         HoseColor chemfuel = HoseVisualModel.GetLiquidColor("Chemfuel");
         HoseColor milk = HoseVisualModel.GetLiquidColor("Milk");
+        HoseColor humanMilk = HoseVisualModel.GetLiquidColor("EM_HumanMilk");
+        HoseColor paste = HoseVisualModel.GetLiquidColor("MealNutrientPaste");
+        HoseColor wort = HoseVisualModel.GetLiquidColor("Wort");
+        HoseColor beer = HoseVisualModel.GetLiquidColor("Beer");
         HoseColor hemogen = HoseVisualModel.GetLiquidColor("HemogenPack");
-        AssertEqual(true, chemfuel != milk && milk != hemogen, "Distinct liquid hose colors");
+        HoseColor fallback = HoseVisualModel.GetLiquidColor("Mod_UnknownLiquid");
+        AssertEqual(true, chemfuel != milk && milk != hemogen && paste != fallback && wort != beer, "Distinct liquid hose colors");
+        AssertEqual(milk, humanMilk, "Human milk shares milk tint");
 
-        AssertEqual(true, HoseVisualModel.ShouldRenderHose(true, "HumanTanker_PumpToPipeNet", pawnIsMoving: false, distanceSquared: 2.0f), "Renders when stationary and in reach");
-        AssertEqual(false, HoseVisualModel.ShouldRenderHose(true, "HumanTanker_PumpToPipeNet", pawnIsMoving: true, distanceSquared: 2.0f), "Hidden while walking");
-        AssertEqual(false, HoseVisualModel.ShouldRenderHose(true, "HumanTanker_PumpToPipeNet", pawnIsMoving: false, distanceSquared: 25.0f), "Hidden when target out of reach");
-        AssertEqual(false, HoseVisualModel.ShouldRenderHose(true, "HaulToCell", pawnIsMoving: false, distanceSquared: 1.0f), "Hidden on unrelated jobs");
+        AssertEqual(true, HoseVisualModel.ShouldRenderHose(true, "HumanTanker_PumpToPipeNet", isInActiveTransferToil: true, pawnIsMoving: false, distanceSquared: 2.0f), "Renders when active toil, stationary, and in reach");
+        AssertEqual(false, HoseVisualModel.ShouldRenderHose(false, "HumanTanker_PumpToPipeNet", isInActiveTransferToil: true, pawnIsMoving: false, distanceSquared: 2.0f), "Hidden without tank/vat");
+        AssertEqual(false, HoseVisualModel.ShouldRenderHose(true, "HumanTanker_PumpToPipeNet", isInActiveTransferToil: false, pawnIsMoving: false, distanceSquared: 2.0f), "Hidden outside active transfer toil");
+        AssertEqual(false, HoseVisualModel.ShouldRenderHose(true, "HumanTanker_PumpToPipeNet", isInActiveTransferToil: true, pawnIsMoving: true, distanceSquared: 2.0f), "Hidden while walking");
+        AssertEqual(false, HoseVisualModel.ShouldRenderHose(true, "HumanTanker_PumpToPipeNet", isInActiveTransferToil: true, pawnIsMoving: false, distanceSquared: 25.0f), "Hidden when target out of reach");
+        AssertEqual(false, HoseVisualModel.ShouldRenderHose(true, "HumanTanker_PumpToPipeNet", isInActiveTransferToil: true, pawnIsMoving: false, distanceSquared: -1f), "Rejects negative distance");
+        AssertEqual(false, HoseVisualModel.ShouldRenderHose(true, "HumanTanker_PumpToPipeNet", isInActiveTransferToil: true, pawnIsMoving: false, distanceSquared: float.NaN), "Rejects NaN distance");
+        AssertEqual(false, HoseVisualModel.ShouldRenderHose(true, "HaulToCell", isInActiveTransferToil: true, pawnIsMoving: false, distanceSquared: 1.0f), "Hidden on unrelated jobs");
 
         Point2D p0 = new(0f, 0f);
         Point2D p2 = new(2f, 0f);
         Point2D ctrl = HoseVisualModel.ComputeSagControlPoint(p0, p2, sag: 0.4f);
+        Point2D start = HoseVisualModel.EvaluateQuadraticBezier(p0, ctrl, p2, -1f);
         Point2D mid = HoseVisualModel.EvaluateQuadraticBezier(p0, ctrl, p2, 0.5f);
+        Point2D end = HoseVisualModel.EvaluateQuadraticBezier(p0, ctrl, p2, 2f);
+        AssertNear(0f, start.X, 0.001f, "Clamped t<=0 returns p0");
         AssertNear(1f, mid.X, 0.001f, "Bezier midpoint X");
         AssertEqual(true, mid.Z < 0f, "Bezier midpoint sags downward");
+        AssertNear(2f, end.X, 0.001f, "Clamped t>=1 returns p2");
     }
 }

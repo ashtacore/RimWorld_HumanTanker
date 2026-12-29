@@ -16,6 +16,7 @@
     <graphicData>
       <texPath>Things/Implants/HumanTanker_AutoFeedModule</texPath>
       <graphicClass>Graphic_Single</graphicClass>
+      <color>(255,255,255)</color>
     </graphicData>
     <statBases>
       <Mass>0.5</Mass>
@@ -71,6 +72,7 @@
     <graphicData>
       <texPath>Things/Implants/HumanTanker_RefrigerationUnit</texPath>
       <graphicClass>Graphic_Single</graphicClass>
+      <color>(255,255,255)</color>
     </graphicData>
     <statBases>
       <Mass>0.8</Mass>
@@ -126,6 +128,7 @@
     <graphicData>
       <texPath>Things/Implants/HumanTanker_CompressionValve</texPath>
       <graphicClass>Graphic_Single</graphicClass>
+      <color>(255,255,255)</color>
     </graphicData>
     <statBases>
       <Mass>0.9</Mass>
@@ -181,6 +184,7 @@
     <graphicData>
       <texPath>Things/Implants/HumanTanker_FermentationModule</texPath>
       <graphicClass>Graphic_Single</graphicClass>
+      <color>(255,255,255)</color>
     </graphicData>
     <statBases>
       <Mass>0.7</Mass>

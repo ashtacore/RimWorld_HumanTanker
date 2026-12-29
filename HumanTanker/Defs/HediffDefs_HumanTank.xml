@@ -32,6 +32,7 @@
     <graphicData>
       <texPath>Things/Implants/HumanTanker_BasicTank</texPath>
       <graphicClass>Graphic_Single</graphicClass>
+      <color>(255,255,255)</color>
     </graphicData>
     <statBases>
       <Mass>2.5</Mass>
@@ -121,6 +122,7 @@
     <graphicData>
       <texPath>Things/Implants/HumanTanker_DualTank</texPath>
       <graphicClass>Graphic_Single</graphicClass>
+      <color>(255,255,255)</color>
     </graphicData>
     <statBases>
       <Mass>3.5</Mass>

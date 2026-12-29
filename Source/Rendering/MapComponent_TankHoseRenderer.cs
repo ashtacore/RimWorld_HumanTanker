@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
+using HarmonyLib;
 using HumanTanker.Core;
 using HumanTanker.Implants;
 using HumanTanker.Integrations;
+using RimWorld;
 using RimWorld.Planet;
 using UnityEngine;
 using Verse;
@@ -17,6 +20,16 @@ namespace HumanTanker.Rendering;
 public sealed class MapComponent_TankHoseRenderer : MapComponent
 {
     private static readonly Dictionary<HoseColor, Material> MaterialCache = new();
+    private static readonly Func<JobDriver, Toil?>? CurToilGetter = CreateCurToilGetter();
+    private readonly List<PipeNetHandle> _pipeScratch = new(2);
+
+    private static Func<JobDriver, Toil?>? CreateCurToilGetter()
+    {
+        MethodInfo? getter = AccessTools.PropertyGetter(typeof(JobDriver), "CurToil");
+        return getter != null
+            ? (Func<JobDriver, Toil?>)Delegate.CreateDelegate(typeof(Func<JobDriver, Toil?>), getter)
+            : null;
+    }
 
     public MapComponent_TankHoseRenderer(Map map) : base(map)
     {
@@ -45,6 +58,9 @@ public sealed class MapComponent_TankHoseRenderer : MapComponent
             }
 
             bool isDrawFromVat = string.Equals(jobDefName, "HumanTanker_DrawFromVat", StringComparison.Ordinal);
+            bool isMilkJob = string.Equals(jobDefName, "Milk", StringComparison.Ordinal)
+                || string.Equals(jobDefName, "EqualMilking_Milk", StringComparison.Ordinal);
+
             Hediff_HumanTank? pawnTank = TankUtility.TryGetTank(pawn);
             bool hasTankOrVat = pawnTank != null || isDrawFromVat;
 
@@ -54,7 +70,23 @@ public sealed class MapComponent_TankHoseRenderer : MapComponent
                 continue;
             }
 
-            bool isMoving = pawn.pather != null && pawn.pather.MovingNow;
+            // Exclude Equal Milking self/machine milking and non-capturing milk states
+            if (isMilkJob)
+            {
+                if (pawnTank == null
+                    || targetA.Thing == pawn
+                    || pawn.CurJob.targetB.HasThing
+                    || pawnTank.RemainingEffectiveCapacityLiters < TankMath.MinUnitLiters)
+                {
+                    continue;
+                }
+            }
+
+            JobDriver? curDriver = pawn.jobs?.curDriver;
+            Toil? curToil = curDriver != null && CurToilGetter != null ? CurToilGetter(curDriver) : null;
+            bool isActiveToil = IsActiveTransferToil(curToil, isMilkJob);
+            bool isMoving = pawn.pather != null && pawn.pather.Moving;
+
             Vector3 startPos = pawn.DrawPos;
             startPos.z -= 0.15f; // Approximate torso anchor
             Vector3 endPos = targetA.HasThing && targetA.Thing != null && targetA.Thing.Spawned
@@ -65,23 +97,41 @@ public sealed class MapComponent_TankHoseRenderer : MapComponent
             float dz = endPos.z - startPos.z;
             float distSq = dx * dx + dz * dz;
 
-            if (!HoseVisualModel.ShouldRenderHose(hasTankOrVat, jobDefName, isMoving, distSq))
+            if (!HoseVisualModel.ShouldRenderHose(hasTankOrVat, jobDefName, isActiveToil, isMoving, distSq))
             {
                 continue;
             }
 
-            string? liquidDefName = ResolveActiveLiquidDefName(pawn, pawnTank, pawn.CurJob, targetA, isDrawFromVat);
+            string? liquidDefName = ResolveActiveLiquidDefName(pawnTank, pawn.CurJob, targetA, isDrawFromVat, isMilkJob);
             HoseColor color = HoseVisualModel.GetLiquidColor(liquidDefName);
             DrawCurvedHose(startPos, endPos, color);
         }
     }
 
-    private static string? ResolveActiveLiquidDefName(
-        Pawn pawn,
+    private static bool IsActiveTransferToil(Toil? curToil, bool isMilkJob)
+    {
+        if (curToil == null)
+        {
+            return false;
+        }
+
+        if (isMilkJob)
+        {
+            // Vanilla JobDriver_GatherAnimalBodyResources & Equal Milking gather toil uses ToilCompleteMode.Never
+            return curToil.defaultCompleteMode == ToilCompleteMode.Never;
+        }
+
+        string? name = curToil.debugName;
+        return !string.IsNullOrEmpty(name)
+            && (name.StartsWith("Wait", StringComparison.Ordinal) || name.StartsWith("Apply", StringComparison.Ordinal));
+    }
+
+    private string? ResolveActiveLiquidDefName(
         Hediff_HumanTank? pawnTank,
         Job job,
         LocalTargetInfo targetA,
-        bool isDrawFromVat)
+        bool isDrawFromVat,
+        bool isMilkJob)
     {
         if (job.thingDefToCarry != null)
         {
@@ -94,23 +144,36 @@ public sealed class MapComponent_TankHoseRenderer : MapComponent
             return vatTank?.ChamberALiquidDef?.defName ?? vatTank?.ChamberBLiquidDef?.defName;
         }
 
+        if (isMilkJob)
+        {
+            return "Milk";
+        }
+
         if (targetA.HasThing && targetA.Thing != null)
         {
-            if (PipeSystemBridge.TryGetPipeNet(targetA.Thing, out PipeNetHandle handle) && handle.IsValid)
-            {
-                return handle.LiquidDef.defName;
-            }
-
+            // Check Item and CompRefuelable first (O(1), zero allocation) before PipeSystem fallback
             if (targetA.Thing.def.category == ThingCategory.Item)
             {
                 return targetA.Thing.def.defName;
             }
-        }
 
-        if (string.Equals(job.def.defName, "Milk", StringComparison.Ordinal)
-            || string.Equals(job.def.defName, "EqualMilking_Milk", StringComparison.Ordinal))
-        {
-            return "Milk";
+            if (pawnTank != null)
+            {
+                CompRefuelable? refuelable = targetA.Thing.TryGetComp<CompRefuelable>();
+                if (refuelable?.Props.fuelFilter != null)
+                {
+                    ThingDef? fuelDef = pawnTank.FindFirstMatchingFuelDef(refuelable.Props.fuelFilter);
+                    if (fuelDef != null)
+                    {
+                        return fuelDef.defName;
+                    }
+                }
+            }
+
+            if (PipeSystemBridge.IsAvailable && PipeSystemBridge.TryGetPipeNets(targetA.Thing, _pipeScratch) && _pipeScratch.Count > 0)
+            {
+                return _pipeScratch[0].LiquidDef.defName;
+            }
         }
 
         return pawnTank?.ChamberALiquidDef?.defName ?? pawnTank?.ChamberBLiquidDef?.defName;
