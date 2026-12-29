@@ -303,6 +303,24 @@ internal static class Program
         AssertEqual(0, unlinkedCapTotal.AddToChamberA, "Unlinked cap keeps A");
         AssertEqual(80, unlinkedCapTotal.AddToChamberB, "Unlinked cap limits B to remaining 4L (80 units)");
 
+        // Unlinked dual tank respects per-chamber filter (routes Milk to empty B when A disallows Milk)
+        TankAllocationPlan splitFilter = DualTankAllocator.PlanInsertion(
+            isDualTank: true, chambersLinked: false, totalCapacityLiters: 20f, capacityLimitFraction: 1f,
+            liquidDefName: "Milk", itemBaseMass: 0.045f, requestedCount: 100,
+            chamberALiquid: null, chamberAStoredLiters: 0f, chamberBLiquid: null, chamberBStoredLiters: 0f,
+            chamberAAllowed: false, chamberBAllowed: true, preferChamberBWhenBothEmpty: false);
+        AssertEqual(0, splitFilter.AddToChamberA, "Respects Chamber A filter disallowing Milk");
+        AssertEqual(100, splitFilter.AddToChamberB, "Routes Milk into allowed empty Chamber B");
+
+        // Unlinked dual tank with both empty & both allowed respects higher-priority Chamber B preference
+        TankAllocationPlan preferB = DualTankAllocator.PlanInsertion(
+            isDualTank: true, chambersLinked: false, totalCapacityLiters: 20f, capacityLimitFraction: 1f,
+            liquidDefName: "Milk", itemBaseMass: 0.045f, requestedCount: 100,
+            chamberALiquid: null, chamberAStoredLiters: 0f, chamberBLiquid: null, chamberBStoredLiters: 0f,
+            chamberAAllowed: true, chamberBAllowed: true, preferChamberBWhenBothEmpty: true);
+        AssertEqual(0, preferB.AddToChamberA, "Skips lower-priority empty Chamber A");
+        AssertEqual(100, preferB.AddToChamberB, "Routes to higher-priority empty Chamber B");
+
         TankAllocationPlan limited = DualTankAllocator.PlanInsertion(
             isDualTank: false, chambersLinked: false, totalCapacityLiters: 10f, capacityLimitFraction: 0.5f,
             liquidDefName: "Chemfuel", itemBaseMass: 0.05f, requestedCount: 200,

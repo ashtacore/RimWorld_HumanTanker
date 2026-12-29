@@ -91,37 +91,53 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
 
     public StoragePriority GetEffectivePriorityForDef(ThingDef? def)
     {
-        if (def == null || !IsDualTank || ChambersLinked)
+        if (def == null)
+        {
+            return StoragePriority.Unstored;
+        }
+
+        TankAllocationPlan plan = PlanInsertionForDef(def, 1);
+        if (plan.TotalAdded <= 0)
+        {
+            return StoragePriority.Unstored;
+        }
+
+        if (!IsDualTank || ChambersLinked)
         {
             return _storeSettingsA.Priority;
         }
 
-        bool aAllowed = _storeSettingsA.AllowedToAccept(def);
-        bool bAllowed = _storeSettingsB.AllowedToAccept(def);
-
-        if (ChamberALiquidDef == def && aAllowed)
+        if (plan.AddToChamberA > 0 && plan.AddToChamberB > 0)
         {
-            return _storeSettingsA.Priority;
+            return _storeSettingsA.Priority >= _storeSettingsB.Priority
+                ? _storeSettingsA.Priority
+                : _storeSettingsB.Priority;
         }
 
-        if (ChamberBLiquidDef == def && bAllowed)
-        {
-            return _storeSettingsB.Priority;
-        }
+        return plan.AddToChamberB > 0 ? _storeSettingsB.Priority : _storeSettingsA.Priority;
+    }
 
-        if (aAllowed && !bAllowed)
-        {
-            return _storeSettingsA.Priority;
-        }
+    private TankAllocationPlan PlanInsertionForDef(ThingDef def, int requestedCount)
+    {
+        bool aAllowed = LiquidCatalog.IsStorableLiquid(def) && _storeSettingsA.AllowedToAccept(def);
+        bool bAllowed = IsDualTank && !ChambersLinked && LiquidCatalog.IsStorableLiquid(def) && _storeSettingsB.AllowedToAccept(def);
+        bool preferB = IsDualTank && !ChambersLinked && _storeSettingsB.Priority > _storeSettingsA.Priority;
 
-        if (bAllowed && !aAllowed)
-        {
-            return _storeSettingsB.Priority;
-        }
-
-        return _storeSettingsA.Priority >= _storeSettingsB.Priority
-            ? _storeSettingsA.Priority
-            : _storeSettingsB.Priority;
+        return DualTankAllocator.PlanInsertion(
+            IsDualTank,
+            ChambersLinked,
+            TotalCapacityLiters,
+            CapacityLimitFraction,
+            def.defName,
+            def.BaseMass,
+            requestedCount,
+            ChamberALiquidDef?.defName,
+            StoredLitersA,
+            ChamberBLiquidDef?.defName,
+            StoredLitersB,
+            chamberAAllowed: aAllowed,
+            chamberBAllowed: bAllowed,
+            preferChamberBWhenBothEmpty: preferB);
     }
 
     public bool IsDualTank => def == HumanTankerDefOf.HumanTanker_DualTank;
@@ -190,24 +206,12 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
 
     public int EstimateCanAddCount(ThingDef? def, int requestedCount)
     {
-        if (def == null || requestedCount <= 0 || !AllowsLiquid(def))
+        if (def == null || requestedCount <= 0)
         {
             return 0;
         }
 
-        TankAllocationPlan plan = DualTankAllocator.PlanInsertion(
-            IsDualTank,
-            ChambersLinked,
-            TotalCapacityLiters,
-            CapacityLimitFraction,
-            def.defName,
-            def.BaseMass,
-            requestedCount,
-            ChamberALiquidDef?.defName,
-            StoredLitersA,
-            ChamberBLiquidDef?.defName,
-            StoredLitersB);
-        return plan.TotalAdded;
+        return PlanInsertionForDef(def, requestedCount).TotalAdded;
     }
 
     public int CountStored(ThingDef? def)
@@ -394,18 +398,7 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
             return 0;
         }
 
-        TankAllocationPlan plan = DualTankAllocator.PlanInsertion(
-            IsDualTank,
-            ChambersLinked,
-            TotalCapacityLiters,
-            CapacityLimitFraction,
-            source.def.defName,
-            source.def.BaseMass,
-            source.stackCount,
-            ChamberALiquidDef?.defName,
-            StoredLitersA,
-            ChamberBLiquidDef?.defName,
-            StoredLitersB);
+        TankAllocationPlan plan = PlanInsertionForDef(source.def, source.stackCount);
 
         if (plan.TotalAdded <= 0)
         {

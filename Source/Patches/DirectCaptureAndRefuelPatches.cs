@@ -200,12 +200,12 @@ public static class Patch_RefuelWorkGiverUtility_CanRefuel
             return false;
         }
 
-        if (!comp.Props.allowRefuelIfNotEmpty && comp.HasFuel)
+        if (!comp.Props.allowRefuelIfNotEmpty && comp.FuelPercentOfMax > 0f)
         {
             return false;
         }
 
-        if (t.TryGetComp<CompInteractable>() is { OnCooldown: true })
+        if (t.TryGetComp<CompInteractable>() is { Props.cooldownPreventsRefuel: true, OnCooldown: true })
         {
             return false;
         }

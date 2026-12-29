@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using HumanTanker.Core;
 using HumanTanker.Implants;
+using RimWorld;
 using Verse;
 using Verse.AI;
 
@@ -60,11 +61,13 @@ public sealed class JobDriver_FillTank : JobDriver
         Toil waitPump = ToilMaker.MakeToil("WaitPumpIntoTank");
         waitPump.defaultCompleteMode = ToilCompleteMode.Delay;
         waitPump.defaultDuration = BulkHaulPlanner.MinTransferTicks;
+        waitPump.FailOnDespawnedNullOrForbidden(TargetIndex.A);
+        waitPump.FailOnCannotTouch(TargetIndex.A, PathEndMode.ClosestTouch);
         waitPump.initAction = () =>
         {
             Thing? thing = TargetA.Thing;
             Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
-            if (thing == null || thing.Destroyed || tank == null)
+            if (thing == null || thing.Destroyed || !thing.Spawned || thing.IsForbidden(pawn) || tank == null)
             {
                 EndJobWith(JobCondition.Incompletable);
                 return;
@@ -90,7 +93,7 @@ public sealed class JobDriver_FillTank : JobDriver
         {
             Thing? thing = TargetA.Thing;
             Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
-            if (thing != null && !thing.Destroyed && tank != null)
+            if (thing != null && !thing.Destroyed && thing.Spawned && !thing.IsForbidden(pawn) && tank != null)
             {
                 tank.TryAddLiquid(thing);
             }

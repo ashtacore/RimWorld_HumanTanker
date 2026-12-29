@@ -20,7 +20,10 @@ public static class DualTankAllocator
         string? chamberALiquid,
         float chamberAStoredLiters,
         string? chamberBLiquid,
-        float chamberBStoredLiters)
+        float chamberBStoredLiters,
+        bool chamberAAllowed = true,
+        bool chamberBAllowed = true,
+        bool preferChamberBWhenBothEmpty = false)
     {
         if (requestedCount <= 0 || string.IsNullOrEmpty(liquidDefName) || totalCapacityLiters <= 0f)
         {
@@ -40,7 +43,7 @@ public static class DualTankAllocator
 
         if (!isDualTank)
         {
-            if (!ChamberMatches(chamberALiquid, storedA, liquidDefName))
+            if (!chamberAAllowed || !ChamberMatches(chamberALiquid, storedA, liquidDefName))
             {
                 return new TankAllocationPlan(0, 0);
             }
@@ -52,7 +55,8 @@ public static class DualTankAllocator
 
         if (chambersLinked)
         {
-            if (!ChamberMatches(chamberALiquid, storedA, liquidDefName)
+            if (!chamberAAllowed
+                || !ChamberMatches(chamberALiquid, storedA, liquidDefName)
                 || !ChamberMatches(chamberBLiquid, storedB, liquidDefName))
             {
                 return new TankAllocationPlan(0, 0);
@@ -74,8 +78,8 @@ public static class DualTankAllocator
         int addA = 0;
         int addB = 0;
 
-        bool aHasSame = storedA > 0f && string.Equals(chamberALiquid, liquidDefName, StringComparison.Ordinal);
-        bool bHasSame = storedB > 0f && string.Equals(chamberBLiquid, liquidDefName, StringComparison.Ordinal);
+        bool aHasSame = chamberAAllowed && storedA > 0f && string.Equals(chamberALiquid, liquidDefName, StringComparison.Ordinal);
+        bool bHasSame = chamberBAllowed && storedB > 0f && string.Equals(chamberBLiquid, liquidDefName, StringComparison.Ordinal);
 
         if (aHasSame || bHasSame)
         {
@@ -96,14 +100,31 @@ public static class DualTankAllocator
             return new TankAllocationPlan(addA, addB);
         }
 
-        if (storedA <= 0f)
+        bool canUseEmptyA = chamberAAllowed && storedA <= 0f;
+        bool canUseEmptyB = chamberBAllowed && storedB <= 0f;
+
+        if (canUseEmptyA && canUseEmptyB)
+        {
+            if (preferChamberBWhenBothEmpty)
+            {
+                float roomB = MathF.Min(perChamberMax, remainingTotalUnlinked);
+                addB = Math.Min(remainingReq, TankMath.ComputeMaxUnitsForCapacity(roomB, unitLiters));
+                return new TankAllocationPlan(0, addB);
+            }
+
+            float roomA = MathF.Min(perChamberMax, remainingTotalUnlinked);
+            addA = Math.Min(remainingReq, TankMath.ComputeMaxUnitsForCapacity(roomA, unitLiters));
+            return new TankAllocationPlan(addA, 0);
+        }
+
+        if (canUseEmptyA)
         {
             float roomA = MathF.Min(perChamberMax, remainingTotalUnlinked);
             addA = Math.Min(remainingReq, TankMath.ComputeMaxUnitsForCapacity(roomA, unitLiters));
             return new TankAllocationPlan(addA, 0);
         }
 
-        if (storedB <= 0f)
+        if (canUseEmptyB)
         {
             float roomB = MathF.Min(perChamberMax, remainingTotalUnlinked);
             addB = Math.Min(remainingReq, TankMath.ComputeMaxUnitsForCapacity(roomB, unitLiters));

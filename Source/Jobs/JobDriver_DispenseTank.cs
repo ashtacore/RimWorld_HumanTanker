@@ -78,7 +78,11 @@ public sealed class JobDriver_DispenseTank : JobDriver
                 int extractedCount = extracted.stackCount;
                 if (!GenPlace.TryPlaceThing(extracted, TargetA.Cell, map, ThingPlaceMode.Direct))
                 {
-                    tank.TryAddLiquid(extracted);
+                    if (tank.TryAddLiquid(extracted) < extractedCount && !extracted.Destroyed && extracted.stackCount > 0 && extracted.holdingOwner == null)
+                    {
+                        GenPlace.TryPlaceThing(extracted, pawn.Position, map, ThingPlaceMode.Near);
+                    }
+
                     break;
                 }
 

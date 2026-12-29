@@ -68,6 +68,17 @@ public static class WorkTypeConfigStartup
             {
                 columns.Add(column);
             }
+
+            // Re-alternate Work tab header heights so adjacent work columns do not overlap
+            bool moveDown = false;
+            for (int i = 0; i < columns.Count; i++)
+            {
+                if (columns[i].workType != null)
+                {
+                    columns[i].moveWorkTypeLabelDown = moveDown;
+                    moveDown = !moveDown;
+                }
+            }
         }
     }
 }
