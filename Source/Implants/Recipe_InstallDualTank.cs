@@ -56,27 +56,24 @@ public abstract class Recipe_InstallDualTank : Recipe_InstallArtificialBodyPart
             return;
         }
 
-        bool isViolation = billDoer != null
-            && (IsViolationOnPawn(pawn, part, billDoer.Faction)
-                || (decision.WillHarvestNaturalKidney && IsViolationOnPawn(pawn, targetKidney, billDoer.Faction)));
+        bool isPartViolation = billDoer != null && !PawnGenerator.IsBeingGenerated(pawn) && IsViolationOnPawn(pawn, part, billDoer.Faction);
+        bool isKidneyClean = decision.WillHarvestNaturalKidney && MedicalRecipesUtility.IsClean(pawn, targetKidney);
+        bool isKidneyViolation = billDoer != null
+            && decision.WillHarvestNaturalKidney
+            && !PawnGenerator.IsBeingGenerated(pawn)
+            && IsViolationOnPawn(pawn, targetKidney, billDoer.Faction);
+        bool isViolation = isPartViolation || isKidneyViolation;
+
         if (billDoer != null && CheckSurgeryFail(billDoer, pawn, ingredients, part, bill))
         {
             return;
         }
 
+        Hediff? previousAddedPart = pawn.health?.hediffSet?.GetDirectlyAddedPartFor(part);
+
         if (billDoer != null)
         {
             TaleRecorder.RecordTale(TaleDefOf.DidSurgery, billDoer, pawn);
-            if (pawn.health?.hediffSet != null)
-            {
-                foreach (Hediff existing in pawn.health.hediffSet.hediffs)
-                {
-                    if (existing.Part == part)
-                    {
-                        existing.Notify_SurgicallyReplaced(billDoer);
-                    }
-                }
-            }
         }
 
         // Preserve any prior stomach implant/organ via vanilla clean-spawn helper
@@ -94,7 +91,7 @@ public abstract class Recipe_InstallDualTank : Recipe_InstallArtificialBodyPart
                 MedicalRecipesUtility.SpawnThingsFromHediffs(pawn, targetKidney, pawn.PositionHeld, pawn.MapHeld);
             }
 
-            if (billDoer != null)
+            if (billDoer != null && isKidneyClean && isKidneyViolation && targetKidney.def.spawnThingOnRemoved != null)
             {
                 ThoughtUtility.GiveThoughtsForPawnOrganHarvested(pawn, billDoer);
             }
@@ -119,7 +116,11 @@ public abstract class Recipe_InstallDualTank : Recipe_InstallArtificialBodyPart
 
         if (billDoer != null)
         {
-            Find.HistoryEventsManager.RecordEvent(new HistoryEvent(HistoryEventDefOf.InstalledProsthetic, billDoer.Named(HistoryEventArgsNames.Doer)));
+            previousAddedPart?.Notify_SurgicallyReplaced(billDoer);
+            if (ModsConfig.IdeologyActive)
+            {
+                Find.HistoryEventsManager.RecordEvent(new HistoryEvent(HistoryEventDefOf.InstalledProsthetic, billDoer.Named(HistoryEventArgsNames.Doer)));
+            }
         }
 
         if (isViolation && billDoer != null)

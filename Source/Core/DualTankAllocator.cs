@@ -64,6 +64,12 @@ public static class DualTankAllocator
         }
 
         float perChamberMax = maxTotalLiters * 0.5f;
+        float remainingTotalUnlinked = MathF.Max(0f, maxTotalLiters - (storedA + storedB));
+        if (remainingTotalUnlinked <= 0f)
+        {
+            return new TankAllocationPlan(0, 0);
+        }
+
         int remainingReq = requestedCount;
         int addA = 0;
         int addB = 0;
@@ -75,13 +81,16 @@ public static class DualTankAllocator
         {
             if (aHasSame)
             {
-                addA = Math.Min(remainingReq, TankMath.ComputeMaxUnitsForCapacity(MathF.Max(0f, perChamberMax - storedA), unitLiters));
+                float roomA = MathF.Min(MathF.Max(0f, perChamberMax - storedA), remainingTotalUnlinked);
+                addA = Math.Min(remainingReq, TankMath.ComputeMaxUnitsForCapacity(roomA, unitLiters));
                 remainingReq -= addA;
+                remainingTotalUnlinked = MathF.Max(0f, remainingTotalUnlinked - addA * unitLiters);
             }
 
-            if (bHasSame && remainingReq > 0)
+            if (bHasSame && remainingReq > 0 && remainingTotalUnlinked > 0f)
             {
-                addB = Math.Min(remainingReq, TankMath.ComputeMaxUnitsForCapacity(MathF.Max(0f, perChamberMax - storedB), unitLiters));
+                float roomB = MathF.Min(MathF.Max(0f, perChamberMax - storedB), remainingTotalUnlinked);
+                addB = Math.Min(remainingReq, TankMath.ComputeMaxUnitsForCapacity(roomB, unitLiters));
             }
 
             return new TankAllocationPlan(addA, addB);
@@ -89,13 +98,15 @@ public static class DualTankAllocator
 
         if (storedA <= 0f)
         {
-            addA = Math.Min(remainingReq, TankMath.ComputeMaxUnitsForCapacity(perChamberMax, unitLiters));
+            float roomA = MathF.Min(perChamberMax, remainingTotalUnlinked);
+            addA = Math.Min(remainingReq, TankMath.ComputeMaxUnitsForCapacity(roomA, unitLiters));
             return new TankAllocationPlan(addA, 0);
         }
 
         if (storedB <= 0f)
         {
-            addB = Math.Min(remainingReq, TankMath.ComputeMaxUnitsForCapacity(perChamberMax, unitLiters));
+            float roomB = MathF.Min(perChamberMax, remainingTotalUnlinked);
+            addB = Math.Min(remainingReq, TankMath.ComputeMaxUnitsForCapacity(roomB, unitLiters));
             return new TankAllocationPlan(0, addB);
         }
 

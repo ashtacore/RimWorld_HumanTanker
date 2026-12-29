@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Reflection;
 using HarmonyLib;
 using HumanTanker.Core;
 using HumanTanker.Implants;
@@ -53,12 +54,36 @@ public static class Patch_MassUtility_GearAndInventoryMass
 [HarmonyPatch]
 public static class Patch_ProtectDualTankKidneyCavity
 {
-    [HarmonyPostfix]
-    [HarmonyPatch(typeof(Recipe_RemoveBodyPart), nameof(Recipe_RemoveBodyPart.GetPartsToApplyOn), typeof(Pawn), typeof(RecipeDef))]
-    [HarmonyPatch(typeof(Recipe_InstallArtificialBodyPart), nameof(Recipe_InstallArtificialBodyPart.GetPartsToApplyOn), typeof(Pawn), typeof(RecipeDef))]
-    [HarmonyPatch(typeof(Recipe_InstallNaturalBodyPart), nameof(Recipe_InstallNaturalBodyPart.GetPartsToApplyOn), typeof(Pawn), typeof(RecipeDef))]
-    public static IEnumerable<BodyPartRecord> Postfix(IEnumerable<BodyPartRecord> __result, Pawn pawn)
+    [HarmonyTargetMethods]
+    public static IEnumerable<MethodBase> TargetMethods()
     {
+        MethodInfo? remove = AccessTools.Method(typeof(Recipe_RemoveBodyPart), nameof(Recipe_RemoveBodyPart.GetPartsToApplyOn), new[] { typeof(Pawn), typeof(RecipeDef) });
+        if (remove != null)
+        {
+            yield return remove;
+        }
+
+        MethodInfo? installArtificial = AccessTools.Method(typeof(Recipe_InstallArtificialBodyPart), nameof(Recipe_InstallArtificialBodyPart.GetPartsToApplyOn), new[] { typeof(Pawn), typeof(RecipeDef) });
+        if (installArtificial != null)
+        {
+            yield return installArtificial;
+        }
+
+        MethodInfo? installNatural = AccessTools.Method(typeof(Recipe_InstallNaturalBodyPart), nameof(Recipe_InstallNaturalBodyPart.GetPartsToApplyOn), new[] { typeof(Pawn), typeof(RecipeDef) });
+        if (installNatural != null)
+        {
+            yield return installNatural;
+        }
+    }
+
+    [HarmonyPostfix]
+    public static IEnumerable<BodyPartRecord> Postfix(IEnumerable<BodyPartRecord>? __result, Pawn pawn)
+    {
+        if (__result == null)
+        {
+            yield break;
+        }
+
         if (pawn?.health?.hediffSet == null)
         {
             foreach (BodyPartRecord part in __result)

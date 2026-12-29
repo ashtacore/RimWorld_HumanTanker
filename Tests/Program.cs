@@ -292,6 +292,14 @@ internal static class Program
             chamberALiquid: "Chemfuel", chamberAStoredLiters: 5f, chamberBLiquid: "Milk", chamberBStoredLiters: 2f);
         AssertEqual(0, linkedConflictB.TotalAdded, "Linked dual rejects conflict in Chamber B");
 
+        // Unlinked dual tank after unlinking >half-full Chamber A respects total capacity invariant
+        TankAllocationPlan unlinkedCapTotal = DualTankAllocator.PlanInsertion(
+            isDualTank: true, chambersLinked: false, totalCapacityLiters: 20f, capacityLimitFraction: 1f,
+            liquidDefName: "Milk", itemBaseMass: 0.05f, requestedCount: 500,
+            chamberALiquid: "Chemfuel", chamberAStoredLiters: 16f, chamberBLiquid: null, chamberBStoredLiters: 0f);
+        AssertEqual(0, unlinkedCapTotal.AddToChamberA, "Unlinked cap keeps A");
+        AssertEqual(80, unlinkedCapTotal.AddToChamberB, "Unlinked cap limits B to remaining 4L (80 units)");
+
         TankAllocationPlan limited = DualTankAllocator.PlanInsertion(
             isDualTank: false, chambersLinked: false, totalCapacityLiters: 10f, capacityLimitFraction: 0.5f,
             liquidDefName: "Chemfuel", itemBaseMass: 0.05f, requestedCount: 200,
