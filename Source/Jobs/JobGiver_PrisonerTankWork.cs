@@ -1,0 +1,284 @@
+using System;
+using System.Collections.Generic;
+using HumanTanker.Core;
+using HumanTanker.Implants;
+using HumanTanker.Mod;
+using HumanTanker.Storage;
+using RimWorld;
+using Verse;
+using Verse.AI;
+
+namespace HumanTanker.Jobs;
+
+/// <summary>
+/// Gives tanker prisoners top-priority fill/dispense jobs right after SatisfyingNeeds.
+/// Always checks pawn.CanReach(..., Danger.Some) so Prisoner Realism's DoorAccessIndex rules
+/// are respected with zero fail-loops, and never mutates Pawn_WorkSettings or door access.
+/// </summary>
+public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
+{
+    private bool _loggedErrorOnce;
+
+    protected override Job? TryGiveJob(Pawn pawn)
+    {
+        try
+        {
+            if (pawn == null || pawn.Map == null || !pawn.Spawned)
+            {
+                return null;
+            }
+
+            Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
+            if (!PrisonerTankWorkRules.CanPrisonerDoTankWork(
+                    isPrisonerOfColony: pawn.IsPrisonerOfColony,
+                    hasTank: tank != null,
+                    isDead: pawn.Dead,
+                    isDowned: pawn.Downed,
+                    inMentalState: pawn.InMentalState,
+                    isPrisonBreaking: PrisonBreakUtility.IsPrisonBreaking(pawn),
+                    shouldSeekMedicalRest: HealthAIUtility.ShouldSeekMedicalRest(pawn),
+                    isAwake: pawn.Awake(),
+                    capableOfManipulation: pawn.health?.capacities?.CapableOf(PawnCapacityDefOf.Manipulation) == true))
+            {
+                return null;
+            }
+
+            if (tank == null)
+            {
+                return null;
+            }
+
+            // 1. Try dispensing into a higher-priority reachable colony storage cell first
+            if (tank.StoredLiters > 0f)
+            {
+                Job? dispenseJob = TryMakeDispenseJob(pawn, tank);
+                if (dispenseJob != null)
+                {
+                    return dispenseJob;
+                }
+            }
+
+            // 2. Try filling from reachable allowed liquid stacks (respecting door/cell reachability)
+            if (tank.RemainingEffectiveCapacityLiters >= TankMath.MinUnitLiters)
+            {
+                return TryMakeFillJob(pawn, tank);
+            }
+
+            return null;
+        }
+        catch (Exception ex)
+        {
+            if (!_loggedErrorOnce)
+            {
+                _loggedErrorOnce = true;
+                HumanTankerLog.Error($"JobGiver_PrisonerTankWork failed safely (suppressing further repeats): {ex}");
+            }
+
+            return null;
+        }
+    }
+
+    private static Job? TryMakeDispenseJob(Pawn pawn, Hediff_HumanTank tank)
+    {
+        Job? job = TryMakeDispenseForChamber(pawn, tank.ChamberA, tank.GetStoreSettingsForChamber(0));
+        if (job != null)
+        {
+            return job;
+        }
+
+        if (tank.IsDualTank)
+        {
+            return TryMakeDispenseForChamber(pawn, tank.ChamberB, tank.GetStoreSettingsForChamber(1));
+        }
+
+        return null;
+    }
+
+    private static Job? TryMakeDispenseForChamber(
+        Pawn pawn,
+        ThingOwner<Thing> chamber,
+        StorageSettings settings)
+    {
+        if (chamber.Count == 0 || pawn.Map == null)
+        {
+            return null;
+        }
+
+        Thing sample = chamber[0];
+        if (sample == null || sample.Destroyed)
+        {
+            return null;
+        }
+
+        StoragePriority effectivePriority = settings.AllowedToAccept(sample.def)
+            ? settings.Priority
+            : StoragePriority.Unstored;
+
+        if (!StoreUtility.TryFindBestBetterStoreCellFor(
+                sample,
+                pawn,
+                pawn.Map,
+                effectivePriority,
+                Faction.OfPlayer,
+                out IntVec3 foundCell,
+                needAccurateResult: true))
+        {
+            return null;
+        }
+
+        if (!foundCell.IsValid || !pawn.CanReserveAndReach(foundCell, PathEndMode.ClosestTouch, Danger.Some))
+        {
+            return null;
+        }
+
+        int cellSpace = foundCell.GetItemStackSpaceLeftFor(pawn.Map, sample.def);
+        int chamberStored = CountDefInOwner(chamber, sample.def);
+        int count = Math.Min(chamberStored, cellSpace);
+        if (count <= 0)
+        {
+            return null;
+        }
+
+        Job job = JobMaker.MakeJob(HumanTankerJobDefOf.HumanTanker_DispenseTank, foundCell);
+        job.thingDefToCarry = sample.def;
+        job.count = count;
+        return job;
+    }
+
+    private static Job? TryMakeFillJob(Pawn pawn, Hediff_HumanTank tank)
+    {
+        Map? map = pawn.Map;
+        if (map == null)
+        {
+            return null;
+        }
+
+        List<Thing> haulables = map.listerThings.ThingsInGroup(ThingRequestGroup.HaulableEver);
+        Thing? bestFirst = null;
+        float bestDistSq = float.MaxValue;
+        IntVec3 pawnPos = pawn.Position;
+
+        for (int i = 0; i < haulables.Count; i++)
+        {
+            Thing t = haulables[i];
+            if (t == null || t.Destroyed || !t.Spawned || t.IsBurning() || t.IsForbidden(Faction.OfPlayer))
+            {
+                continue;
+            }
+
+            if (!LiquidCatalog.IsStorableLiquid(t.def) || tank.EstimateCanAddCount(t.def, t.stackCount) <= 0)
+            {
+                continue;
+            }
+
+            if (!ShouldPrisonerPullStack(pawn, tank, t))
+            {
+                continue;
+            }
+
+            float distSq = (t.Position - pawnPos).LengthHorizontalSquared;
+            if (distSq >= bestDistSq)
+            {
+                continue;
+            }
+
+            if (!pawn.CanReserveAndReach(t, PathEndMode.ClosestTouch, Danger.Some))
+            {
+                continue;
+            }
+
+            bestDistSq = distSq;
+            bestFirst = t;
+        }
+
+        if (bestFirst == null)
+        {
+            return null;
+        }
+
+        Job job = JobMaker.MakeJob(HumanTankerJobDefOf.HumanTanker_FillTank, bestFirst);
+        int maxForDef = tank.EstimateCanAddCount(bestFirst.def, int.MaxValue);
+        int firstTake = Math.Min(bestFirst.stackCount, maxForDef);
+        int remainingUnits = Math.Max(0, maxForDef - firstTake);
+        float remainingLiters = remainingUnits * TankMath.ComputeUnitLiters(bestFirst.def.BaseMass);
+
+        if (remainingLiters >= TankMath.MinUnitLiters)
+        {
+            List<Thing> sameDef = map.listerThings.ThingsOfDef(bestFirst.def);
+            List<HaulSourceCandidate> candidates = new();
+            List<Thing> candidateThings = new();
+            IntVec3 origin = bestFirst.Position;
+
+            for (int i = 0; i < sameDef.Count; i++)
+            {
+                Thing other = sameDef[i];
+                if (other == bestFirst || other.Destroyed || !other.Spawned || other.IsBurning() || other.IsForbidden(Faction.OfPlayer))
+                {
+                    continue;
+                }
+
+                if (!ShouldPrisonerPullStack(pawn, tank, other)
+                    || !pawn.CanReserveAndReach(other, PathEndMode.ClosestTouch, Danger.Some))
+                {
+                    continue;
+                }
+
+                int idx = candidateThings.Count;
+                candidateThings.Add(other);
+                candidates.Add(new HaulSourceCandidate(
+                    idx,
+                    (other.Position - origin).LengthHorizontalSquared,
+                    TankMath.ComputeUnitLiters(other.def.BaseMass),
+                    other.stackCount));
+            }
+
+            List<int> selected = BulkHaulPlanner.PlanBulkHaulIndices(remainingLiters, candidates);
+            if (selected.Count > 0)
+            {
+                job.targetQueueA = new List<LocalTargetInfo>(selected.Count);
+                for (int i = 0; i < selected.Count; i++)
+                {
+                    job.targetQueueA.Add(candidateThings[selected[i]]);
+                }
+            }
+        }
+
+        return job;
+    }
+
+    private static bool ShouldPrisonerPullStack(Pawn pawn, Hediff_HumanTank tank, Thing stack)
+    {
+        StoragePriority currentPriority = StoreUtility.CurrentStoragePriorityOf(stack);
+        StoragePriority targetChamberPriority = tank.GetEffectivePriorityForDef(stack.def);
+        if (currentPriority < targetChamberPriority)
+        {
+            return true;
+        }
+
+        return pawn.Map != null
+            && StoreUtility.TryFindBestBetterStoreCellFor(
+                stack,
+                pawn,
+                pawn.Map,
+                currentPriority,
+                Faction.OfPlayer,
+                out IntVec3 betterCell,
+                needAccurateResult: false)
+            && betterCell.IsValid
+            && pawn.CanReach(betterCell, PathEndMode.ClosestTouch, Danger.Some);
+    }
+
+    private static int CountDefInOwner(ThingOwner<Thing> chamber, ThingDef def)
+    {
+        int total = 0;
+        for (int i = 0; i < chamber.Count; i++)
+        {
+            if (chamber[i] != null && !chamber[i].Destroyed && chamber[i].def == def)
+            {
+                total += chamber[i].stackCount;
+            }
+        }
+
+        return total;
+    }
+}

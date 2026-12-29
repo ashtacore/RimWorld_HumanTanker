@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Patch>
+  <Operation Class="PatchOperationInsert">
+    <xpath>Defs/ThinkTreeDef[defName="Humanlike"]/thinkRoot/subNodes/li[@Class="ThinkNode_ConditionalPrisoner"]/subNodes/li[@Class="ThinkNode_Tagger"][tagToGive="SatisfyingNeeds"]</xpath>
+    <order>Append</order>
+    <value>
+      <li Class="ThinkNode_Tagger">
+        <tagToGive>MiscWork</tagToGive>
+        <subNodes>
+          <li Class="HumanTanker.Jobs.JobGiver_PrisonerTankWork" />
+        </subNodes>
+      </li>
+    </value>
+  </Operation>
+</Patch>
