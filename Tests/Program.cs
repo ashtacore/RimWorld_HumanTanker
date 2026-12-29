@@ -19,6 +19,7 @@ internal static class Program
         Run("TankMath applies caravan weight factor and non-autofeed feeding penalty", TestCaravanMassAndNutrition);
         Run("DualTankAllocator handles single, linked dual, and independent dual chambers", TestDualTankAllocator);
         Run("KidneySurgeryRules allows missing slot, harvests intact, and blocks zero-kidney", TestKidneySurgeryRules);
+        Run("TankAttachmentLogic enforces install eligibility, Auto-Feed trigger, Refrigeration shift, and Fermentation", TestTankAttachmentLogic);
 
         Console.WriteLine();
         Console.WriteLine($"HumanTanker.Tests: {_passed} passed, {_failed} failed.");
@@ -322,5 +323,37 @@ internal static class Program
 
         KidneySurgeryDecision duplicate = KidneySurgeryRules.EvaluateDualTankSurgery(true, true, KidneySide.Right, true);
         AssertEqual(false, duplicate.Allowed, "Duplicate Dual Tank blocked");
+    }
+
+    private static void TestTankAttachmentLogic()
+    {
+        TankSettingsModel settings = new();
+
+        AssertEqual(false, TankAttachmentLogic.CanInstallAttachment(hasTank: false, alreadyHasAttachment: false), "Requires base tank");
+        AssertEqual(false, TankAttachmentLogic.CanInstallAttachment(hasTank: true, alreadyHasAttachment: true), "Blocks duplicate attachment");
+        AssertEqual(true, TankAttachmentLogic.CanInstallAttachment(hasTank: true, alreadyHasAttachment: false), "Allows valid attachment");
+
+        AssertEqual(true, TankAttachmentLogic.ShouldAutoFeed(true, 0.25f, 0.30f, false), "Triggers below threshold");
+        AssertEqual(false, TankAttachmentLogic.ShouldAutoFeed(true, 0.50f, 0.30f, false), "Skips above threshold");
+        AssertEqual(false, TankAttachmentLogic.ShouldAutoFeed(true, 0.10f, 0.30f, true), "Skips dead/unconscious");
+        AssertNear(0.65f, TankAttachmentLogic.ComputeAutoFeedNutritionWanted(0.35f, 1.0f), 0.001f, "Wanted nutrition");
+
+        AssertNear(0f, TankAttachmentLogic.ComputeRefrigeratedComfyTempShift(settings, false), 0.001f, "No temp shift without fridge");
+        AssertNear(9f, TankAttachmentLogic.ComputeRefrigeratedComfyTempShift(settings, true), 0.001f, "Fridge +9C temp shift");
+
+        // Halfway through 6-day fermentation (3 days = 180,000 ticks)
+        FermentationStepResult mid = TankAttachmentLogic.AdvanceFermentation(0f, 180000, 6f, true, true);
+        AssertEqual(false, mid.Completed, "Not completed at 3/6 days");
+        AssertNear(0.50f, mid.NewProgress, 0.001f, "50% fermentation progress");
+
+        // Remaining 3 days completes fermentation and resets progress
+        FermentationStepResult done = TankAttachmentLogic.AdvanceFermentation(mid.NewProgress, 180000, 6f, true, true);
+        AssertEqual(true, done.Completed, "Completed at 6/6 days");
+        AssertNear(0f, done.NewProgress, 0.001f, "Resets progress on completion");
+
+        // Emptying wort resets fermentation progress
+        FermentationStepResult empty = TankAttachmentLogic.AdvanceFermentation(0.50f, 250, 6f, true, false);
+        AssertEqual(false, empty.Completed, "Empty tank does not complete");
+        AssertNear(0f, empty.NewProgress, 0.001f, "Empty tank resets progress");
     }
 }
