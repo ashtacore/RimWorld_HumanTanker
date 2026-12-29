@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+  <ThoughtDef>
+    <defName>HumanTanker_LivingTankThought</defName>
+    <workerClass>HumanTanker.Implants.ThoughtWorker_HumanTank</workerClass>
+    <validWhileDespawned>true</validWhileDespawned>
+    <stages>
+      <li>
+        <label>living liquid tank</label>
+        <description>Having a pressurized storage tank sloshing where my guts used to be feels deeply unnatural.</description>
+        <baseMoodEffect>-3</baseMoodEffect>
+      </li>
+      <li>
+        <label>cybernetic reservoir</label>
+        <description>My digestive tract has been upgraded into a sleek, high-utility liquid reservoir. Peak efficiency!</description>
+        <baseMoodEffect>3</baseMoodEffect>
+      </li>
+    </stages>
+  </ThoughtDef>
+</Defs>
