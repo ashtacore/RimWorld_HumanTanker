@@ -20,7 +20,7 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
 
     private bool _chambersLinked;
     private float _capacityLimitFraction = 1f;
-    private bool _allowPullFromRefrigeratedNet;
+    private bool? _allowPullFromRefrigeratedNetOverride;
     private bool _hasAutoFeed;
     private bool _hasRefrigeration;
     private bool _hasCompressionValve;
@@ -55,17 +55,20 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
             : _storeSettingsA;
     }
 
-    public bool AllowPullFromRefrigeratedNet
+    public bool? AllowPullFromRefrigeratedNetOverride
     {
-        get => _allowPullFromRefrigeratedNet;
-        set => _allowPullFromRefrigeratedNet = value;
+        get => _allowPullFromRefrigeratedNetOverride;
+        set => _allowPullFromRefrigeratedNetOverride = value;
     }
+
+    public bool EffectiveAllowPullFromRefrigeratedNet =>
+        _allowPullFromRefrigeratedNetOverride ?? _hasRefrigeration;
 
     public bool CanPullFromRefrigeratedPipeNet(bool isOnDemandForImmediateDispense)
     {
         return LiquidFilterRules.CanPullFromRefrigeratedPipeNet(
             _hasRefrigeration,
-            _allowPullFromRefrigeratedNet,
+            _allowPullFromRefrigeratedNetOverride,
             isOnDemandForImmediateDispense);
     }
 
@@ -331,7 +334,7 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
         Scribe_Deep.Look(ref _storeSettingsB, "storeSettingsB", this);
         Scribe_Values.Look(ref _chambersLinked, "chambersLinked", false);
         Scribe_Values.Look(ref _capacityLimitFraction, "capacityLimitFraction", 1f);
-        Scribe_Values.Look(ref _allowPullFromRefrigeratedNet, "allowPullFromRefrigeratedNet", false);
+        Scribe_Values.Look(ref _allowPullFromRefrigeratedNetOverride, "allowPullFromRefrigeratedNetOverride", null);
         Scribe_Values.Look(ref _hasAutoFeed, "hasAutoFeed", false);
         Scribe_Values.Look(ref _hasRefrigeration, "hasRefrigeration", false);
         Scribe_Values.Look(ref _hasCompressionValve, "hasCompressionValve", false);
@@ -344,6 +347,8 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
         _chamberB ??= new ThingOwner<Thing>(_chamberBHolder);
         _storeSettingsA ??= CreateDefaultStorageSettings();
         _storeSettingsB ??= CreateDefaultStorageSettings();
+        SanitizeLiquidFilter(_storeSettingsA);
+        SanitizeLiquidFilter(_storeSettingsB);
         _capacityLimitFraction = Math.Clamp(float.IsFinite(_capacityLimitFraction) ? _capacityLimitFraction : 1f, 0f, 1f);
         _fermentationProgressA = float.IsFinite(_fermentationProgressA) ? Math.Clamp(_fermentationProgressA, 0f, 1f) : 0f;
         _fermentationProgressB = float.IsFinite(_fermentationProgressB) ? Math.Clamp(_fermentationProgressB, 0f, 1f) : 0f;
@@ -732,7 +737,18 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
     {
         StorageSettings settings = new(this);
         settings.Priority = StoragePriority.Normal;
+        settings.filter.allowedHitPointsConfigurable = false;
+        settings.filter.allowedQualitiesConfigurable = false;
+        settings.filter.CopyAllowancesFrom(LiquidCatalog.ParentFilter);
         return settings;
+    }
+
+    private static void SanitizeLiquidFilter(StorageSettings settings)
+    {
+        settings.filter.allowedHitPointsConfigurable = false;
+        settings.filter.allowedQualitiesConfigurable = false;
+        settings.filter.AllowedHitPointsPercents = FloatRange.ZeroToOne;
+        settings.filter.AllowedQualityLevels = QualityRange.All;
     }
 
     private sealed class ChamberChildHolder : IThingHolder

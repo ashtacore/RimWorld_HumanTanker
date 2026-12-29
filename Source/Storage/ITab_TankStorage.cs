@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using HumanTanker.Core;
 using HumanTanker.Implants;
 using RimWorld;
 using UnityEngine;
@@ -20,7 +19,7 @@ public sealed class ITab_TankStorage : ITab
 
     public ITab_TankStorage()
     {
-        size = new Vector2(360f, 520f);
+        size = new Vector2(360f, 540f);
         labelKey = "HumanTanker_TabStorage";
     }
 
@@ -34,11 +33,25 @@ public sealed class ITab_TankStorage : ITab
                 return false;
             }
 
-            bool playerControlled = pawn.IsColonistPlayerControlled
+            bool playerOwned = pawn.IsColonist
                 || pawn.IsPrisonerOfColony
                 || pawn.IsSlaveOfColony;
-            return playerControlled && TankUtility.HasTank(pawn);
+            return playerOwned && TankUtility.HasTank(pawn);
         }
+    }
+
+    public override void OnOpen()
+    {
+        base.OnOpen();
+        _filterStateA.quickSearch.Reset();
+        _filterStateB.quickSearch.Reset();
+    }
+
+    public override void Notify_ClickOutsideWindow()
+    {
+        base.Notify_ClickOutsideWindow();
+        _filterStateA.quickSearch.Unfocus();
+        _filterStateB.quickSearch.Unfocus();
     }
 
     protected override void FillTab()
@@ -58,120 +71,127 @@ public sealed class ITab_TankStorage : ITab
         GameFont prevFont = Text.Font;
         try
         {
-        Text.Font = GameFont.Small;
-        Rect rect = new Rect(0f, 0f, size.x, size.y).ContractedBy(10f);
-        float y = rect.y;
+            Text.Font = GameFont.Small;
+            Rect rect = new Rect(0f, 0f, size.x, size.y).ContractedBy(10f);
+            float y = rect.y;
 
-        // Header: Priority + Copy/Paste
-        StorageSettings activeSettings = tank.GetStoreSettingsForChamber(_selectedChamberIndex);
-        Rect priorityRect = new(rect.x, y, 160f, 26f);
-        if (Widgets.ButtonText(priorityRect, $"Priority: {activeSettings.Priority.Label().CapitalizeFirst()}"))
-        {
-            List<FloatMenuOption> options = new();
-            foreach (StoragePriority priority in Enum.GetValues(typeof(StoragePriority)))
+            // Header: Priority + Copy/Paste
+            StorageSettings activeSettings = tank.GetStoreSettingsForChamber(_selectedChamberIndex);
+            Rect priorityRect = new(rect.x, y, 160f, 26f);
+            if (Widgets.ButtonText(priorityRect, $"Priority: {activeSettings.Priority.Label().CapitalizeFirst()}"))
             {
-                if (priority == StoragePriority.Unstored)
+                List<FloatMenuOption> options = new();
+                foreach (StoragePriority priority in Enum.GetValues(typeof(StoragePriority)))
                 {
-                    continue;
+                    if (priority == StoragePriority.Unstored)
+                    {
+                        continue;
+                    }
+
+                    StoragePriority localPriority = priority;
+                    options.Add(new FloatMenuOption(localPriority.Label().CapitalizeFirst(), () =>
+                    {
+                        activeSettings.Priority = localPriority;
+                        tank.Notify_SettingsChanged();
+                    }));
                 }
 
-                StoragePriority localPriority = priority;
-                options.Add(new FloatMenuOption(localPriority.Label().CapitalizeFirst(), () =>
-                {
-                    activeSettings.Priority = localPriority;
-                    tank.Notify_SettingsChanged();
-                }));
+                Find.WindowStack.Add(new FloatMenu(options));
             }
 
-            Find.WindowStack.Add(new FloatMenu(options));
-        }
-
-        Rect copyRect = new(rect.xMax - 124f, y, 58f, 26f);
-        if (Widgets.ButtonText(copyRect, "Copy"))
-        {
-            StorageSettingsClipboard.Copy(activeSettings);
-        }
-
-        Rect pasteRect = new(rect.xMax - 62f, y, 62f, 26f);
-        if (StorageSettingsClipboard.HasCopiedSettings && Widgets.ButtonText(pasteRect, "Paste"))
-        {
-            StorageSettingsClipboard.PasteInto(activeSettings);
-            tank.Notify_SettingsChanged();
-        }
-
-        y += 32f;
-
-        // Fill status bars
-        DrawChamberStatusBar(new Rect(rect.x, y, rect.width, 22f), tank, 0);
-        y += 26f;
-
-        if (tank.IsDualTank && !tank.ChambersLinked)
-        {
-            DrawChamberStatusBar(new Rect(rect.x, y, rect.width, 22f), tank, 1);
-            y += 26f;
-        }
-
-        // Capacity % slider
-        float effectiveLiters = tank.EffectiveCapacityLiters;
-        Widgets.Label(new Rect(rect.x, y, rect.width, 20f), $"Capacity Limit: {tank.CapacityLimitFraction * 100f:F0}% ({effectiveLiters:F1} / {tank.TotalCapacityLiters:F1} L)");
-        y += 20f;
-        tank.CapacityLimitFraction = Widgets.HorizontalSlider(new Rect(rect.x, y, rect.width, 20f), tank.CapacityLimitFraction, 0f, 1f, middleAlignment: false, roundTo: 0.05f);
-        y += 24f;
-
-        // Dual Tank linking & chamber selector
-        if (tank.IsDualTank)
-        {
-            bool linked = tank.ChambersLinked;
-            Widgets.CheckboxLabeled(new Rect(rect.x, y, rect.width, 22f), "Link chambers (2x single liquid)", ref linked);
-            if (linked != tank.ChambersLinked)
+            Rect copyRect = new(rect.xMax - 124f, y, 58f, 26f);
+            if (Widgets.ButtonText(copyRect, "Copy"))
             {
-                tank.ChambersLinked = linked;
-                _selectedChamberIndex = 0;
+                StorageSettingsClipboard.Copy(activeSettings);
             }
 
+            Rect pasteRect = new(rect.xMax - 62f, y, 62f, 26f);
+            if (StorageSettingsClipboard.HasCopiedSettings && Widgets.ButtonText(pasteRect, "Paste"))
+            {
+                StorageSettingsClipboard.PasteInto(activeSettings);
+                activeSettings.filter.AllowedHitPointsPercents = FloatRange.ZeroToOne;
+                activeSettings.filter.AllowedQualityLevels = QualityRange.All;
+                activeSettings.filter.allowedHitPointsConfigurable = false;
+                activeSettings.filter.allowedQualitiesConfigurable = false;
+                tank.Notify_SettingsChanged();
+            }
+
+            y += 32f;
+
+            // Fill status bars + rot/fermentation timers
+            bool showSeparateChambers = tank.IsDualTank
+                && (!tank.ChambersLinked
+                    || (tank.ChamberALiquidDef != null && tank.ChamberBLiquidDef != null && tank.ChamberALiquidDef != tank.ChamberBLiquidDef));
+
+            DrawChamberStatusBar(new Rect(rect.x, y, rect.width, 22f), tank, 0, showSeparateChambers);
+            y += 26f;
+
+            if (showSeparateChambers)
+            {
+                DrawChamberStatusBar(new Rect(rect.x, y, rect.width, 22f), tank, 1, showSeparateChambers);
+                y += 26f;
+            }
+
+            // Capacity % slider
+            float effectiveLiters = tank.EffectiveCapacityLiters;
+            Widgets.Label(new Rect(rect.x, y, rect.width, 20f), $"Capacity Limit: {tank.CapacityLimitFraction * 100f:F0}% ({effectiveLiters:F1} / {tank.TotalCapacityLiters:F1} L)");
+            y += 20f;
+            tank.CapacityLimitFraction = Widgets.HorizontalSlider(new Rect(rect.x, y, rect.width, 20f), tank.CapacityLimitFraction, 0f, 1f, middleAlignment: false, roundTo: 0.05f);
             y += 24f;
 
-            if (!tank.ChambersLinked)
+            // Dual Tank linking & chamber selector
+            if (tank.IsDualTank)
             {
-                float halfWidth = (rect.width - 6f) * 0.5f;
-                if (Widgets.ButtonText(new Rect(rect.x, y, halfWidth, 24f), _selectedChamberIndex == 0 ? "[Chamber A]" : "Chamber A"))
+                bool linked = tank.ChambersLinked;
+                Widgets.CheckboxLabeled(new Rect(rect.x, y, rect.width, 22f), "Link chambers (2x single liquid)", ref linked);
+                if (linked != tank.ChambersLinked)
                 {
+                    tank.ChambersLinked = linked;
                     _selectedChamberIndex = 0;
                 }
 
-                if (Widgets.ButtonText(new Rect(rect.x + halfWidth + 6f, y, halfWidth, 24f), _selectedChamberIndex == 1 ? "[Chamber B]" : "Chamber B"))
+                y += 24f;
+
+                if (!tank.ChambersLinked)
                 {
-                    _selectedChamberIndex = 1;
+                    float halfWidth = (rect.width - 6f) * 0.5f;
+                    if (Widgets.ButtonText(new Rect(rect.x, y, halfWidth, 24f), _selectedChamberIndex == 0 ? "[Chamber A]" : "Chamber A"))
+                    {
+                        _selectedChamberIndex = 0;
+                    }
+
+                    if (Widgets.ButtonText(new Rect(rect.x + halfWidth + 6f, y, halfWidth, 24f), _selectedChamberIndex == 1 ? "[Chamber B]" : "Chamber B"))
+                    {
+                        _selectedChamberIndex = 1;
+                    }
+
+                    y += 28f;
                 }
-
-                y += 28f;
             }
-        }
 
-        // Refrigerated PipeNet pull toggle
-        if (tank.HasRefrigeration)
-        {
-            Widgets.Label(new Rect(rect.x, y, rect.width, 20f), "Refrigerated tank: PipeNet pulls enabled.");
-        }
-        else
-        {
-            bool allowPull = tank.AllowPullFromRefrigeratedNet;
-            Widgets.CheckboxLabeled(new Rect(rect.x, y, rect.width, 22f), "Allow pulling from refrigerated PipeNets", ref allowPull);
-            tank.AllowPullFromRefrigeratedNet = allowPull;
-        }
+            // Refrigerated PipeNet pull toggle (default ON for Refrigerated Tank, default OFF otherwise; always toggleable)
+            bool allowPull = tank.EffectiveAllowPullFromRefrigeratedNet;
+            string pullLabel = tank.HasRefrigeration
+                ? "Allow pulling from refrigerated PipeNets (refrigerated)"
+                : "Allow pulling from refrigerated PipeNets";
+            Widgets.CheckboxLabeled(new Rect(rect.x, y, rect.width, 22f), pullLabel, ref allowPull);
+            if (allowPull != tank.EffectiveAllowPullFromRefrigeratedNet)
+            {
+                tank.AllowPullFromRefrigeratedNetOverride = allowPull;
+            }
 
-        y += 26f;
+            y += 26f;
 
-        // Liquid filter tree (guarded against stale Stack Gap cache)
-        StackGapGuard.ClearStaleStackGapCache();
-        Rect filterRect = new(rect.x, y, rect.width, rect.yMax - y);
-        ThingFilterUI.UIState state = _selectedChamberIndex == 1 ? _filterStateB : _filterStateA;
-        ThingFilterUI.DoThingFilterConfigWindow(
-            filterRect,
-            state,
-            activeSettings.filter,
-            LiquidCatalog.ParentFilter,
-            openMask: 8);
+            // Liquid filter tree (guarded against stale Stack Gap cache)
+            StackGapGuard.ClearStaleStackGapCache();
+            Rect filterRect = new(rect.x, y, rect.width, rect.yMax - y);
+            ThingFilterUI.UIState state = _selectedChamberIndex == 1 ? _filterStateB : _filterStateA;
+            ThingFilterUI.DoThingFilterConfigWindow(
+                filterRect,
+                state,
+                activeSettings.filter,
+                LiquidCatalog.ParentFilter,
+                openMask: 8);
         }
         finally
         {
@@ -179,22 +199,36 @@ public sealed class ITab_TankStorage : ITab
         }
     }
 
-    private static void DrawChamberStatusBar(Rect barRect, Hediff_HumanTank tank, int chamberIndex)
+    private static void DrawChamberStatusBar(Rect barRect, Hediff_HumanTank tank, int chamberIndex, bool showSeparateChambers)
     {
-        float cap = tank.IsDualTank && !tank.ChambersLinked
+        float cap = showSeparateChambers
             ? tank.TotalCapacityLiters * 0.5f
             : tank.TotalCapacityLiters;
-        float stored = chamberIndex == 0 ? tank.StoredLitersA : tank.StoredLitersB;
-        if (tank.IsDualTank && tank.ChambersLinked && chamberIndex == 0)
+        float stored;
+        ThingDef? fluid;
+        ThingOwner<Thing> container;
+        float fermentProg;
+
+        if (!showSeparateChambers && chamberIndex == 0)
         {
             stored = tank.StoredLiters;
+            fluid = tank.ChamberALiquidDef ?? tank.ChamberBLiquidDef;
+            container = tank.ChamberA.Count > 0 ? tank.ChamberA : tank.ChamberB;
+            fermentProg = tank.ChamberA.Count > 0 ? tank.FermentationProgressA : tank.FermentationProgressB;
+        }
+        else
+        {
+            stored = chamberIndex == 0 ? tank.StoredLitersA : tank.StoredLitersB;
+            fluid = chamberIndex == 0 ? tank.ChamberALiquidDef : tank.ChamberBLiquidDef;
+            container = chamberIndex == 0 ? tank.ChamberA : tank.ChamberB;
+            fermentProg = chamberIndex == 0 ? tank.FermentationProgressA : tank.FermentationProgressB;
         }
 
-        ThingDef? fluid = chamberIndex == 0 ? tank.ChamberALiquidDef : tank.ChamberBLiquidDef;
-        string chamberLabel = tank.IsDualTank && !tank.ChambersLinked
+        string chamberLabel = showSeparateChambers
             ? (chamberIndex == 0 ? "A" : "B")
             : "Tank";
         string fluidLabel = fluid != null ? fluid.LabelCap.ToString() : "Empty";
+        string statusSuffix = BuildStatusSuffix(tank, container, fluid, fermentProg);
         float fillPct = cap > 0f ? Mathf.Clamp01(stored / cap) : 0f;
 
         Widgets.FillableBar(barRect, fillPct);
@@ -202,11 +236,50 @@ public sealed class ITab_TankStorage : ITab
         try
         {
             Text.Anchor = TextAnchor.MiddleCenter;
-            Widgets.Label(barRect, $"{chamberLabel}: {fluidLabel} ({stored:F1}/{cap:F1} L)");
+            Widgets.Label(barRect, $"{chamberLabel}: {fluidLabel} ({stored:F1}/{cap:F1} L){statusSuffix}");
         }
         finally
         {
             Text.Anchor = prevAnchor;
         }
+    }
+
+    private static string BuildStatusSuffix(
+        Hediff_HumanTank tank,
+        ThingOwner<Thing> container,
+        ThingDef? fluid,
+        float fermentProgress)
+    {
+        if (fluid == null || container.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        if (tank.HasFermentation && string.Equals(fluid.defName, "Wort", StringComparison.Ordinal))
+        {
+            return $" · Ferment {fermentProgress * 100f:F0}%";
+        }
+
+        if (tank.HasRefrigeration)
+        {
+            return " · Frozen";
+        }
+
+        int minRotTicks = int.MaxValue;
+        for (int i = 0; i < container.Count; i++)
+        {
+            CompRottable? rot = container[i]?.TryGetComp<CompRottable>();
+            if (rot != null && rot.TicksUntilRotAtCurrentTemp < minRotTicks)
+            {
+                minRotTicks = rot.TicksUntilRotAtCurrentTemp;
+            }
+        }
+
+        if (minRotTicks < int.MaxValue && minRotTicks >= 0)
+        {
+            return $" · Rots {minRotTicks.ToStringTicksToPeriod(allowSeconds: false, shortForm: true)}";
+        }
+
+        return string.Empty;
     }
 }

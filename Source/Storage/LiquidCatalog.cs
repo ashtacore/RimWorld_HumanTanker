@@ -55,7 +55,11 @@ public static class LiquidCatalog
             return;
         }
 
-        ThingFilter filter = new();
+        ThingFilter filter = new()
+        {
+            allowedHitPointsConfigurable = false,
+            allowedQualitiesConfigurable = false
+        };
         HashSet<ThingDef> defs = new();
         List<ThingDef> allDefs = DefDatabase<ThingDef>.AllDefsListForReading;
 
@@ -67,8 +71,22 @@ public static class LiquidCatalog
                 continue;
             }
 
-            bool isItem = def.category == ThingCategory.Item && !def.IsBlueprint && !def.IsFrame;
-            bool isExcluded = def.IsCorpse || def.IsApparel || def.IsWeapon || def.IsBuildingArtificial || def.IsArt;
+            bool isStorableItem = def.category == ThingCategory.Item
+                && def.EverStorable(false)
+                && !def.isUnfinishedThing
+                && !def.IsBlueprint
+                && !def.IsFrame;
+
+            // Note: Vanilla Beer has melee bottle <tools>, making Beer.IsWeapon == true.
+            // Allow ingestible bottles/drinks while excluding non-ingestible weapons, apparel, corpses, leather, and meat.
+            bool isExcluded = def.IsCorpse
+                || def.IsApparel
+                || (def.IsWeapon && !def.IsIngestible)
+                || def.IsBuildingArtificial
+                || def.IsArt
+                || def.IsLeather
+                || def.IsMeat;
+
             bool isFluidFood = def.ingestible != null
                 && ((def.ingestible.foodType & (FoodTypeFlags.Fluid | FoodTypeFlags.Liquor)) != 0);
             bool hasDrinkSound = def.ingestible?.ingestSound != null
@@ -77,7 +95,7 @@ public static class LiquidCatalog
             if (LiquidFilterRules.IsStorableLiquid(
                     def.defName,
                     def.label,
-                    isItem,
+                    isStorableItem,
                     isExcluded,
                     isFluidFood,
                     hasDrinkSound))
@@ -88,6 +106,8 @@ public static class LiquidCatalog
         }
 
         StorageSettings settings = new();
+        settings.filter.allowedHitPointsConfigurable = false;
+        settings.filter.allowedQualitiesConfigurable = false;
         settings.filter.CopyAllowancesFrom(filter);
 
         _parentFilter = filter;

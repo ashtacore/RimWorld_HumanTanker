@@ -15,7 +15,7 @@ public static class LiquidFilterRules
         "EM_HumanMilk"
     ];
 
-    private static readonly string[] LiquidKeywords =
+    private static readonly string[] LiquidKeywordTokens =
     [
         "milk",
         "chemfuel",
@@ -66,12 +66,12 @@ public static class LiquidFilterRules
     public static bool IsStorableLiquid(
         string? defName,
         string? label,
-        bool isItemCategory,
-        bool isCorpseOrApparelOrWeapon,
+        bool isStorableItem,
+        bool isExcludedCategory,
         bool isFluidOrLiquorFoodType,
         bool hasDrinkIngestSound)
     {
-        if (!isItemCategory || isCorpseOrApparelOrWeapon || string.IsNullOrWhiteSpace(defName))
+        if (!isStorableItem || isExcludedCategory || string.IsNullOrWhiteSpace(defName))
         {
             return false;
         }
@@ -86,23 +86,66 @@ public static class LiquidFilterRules
             return true;
         }
 
-        string combined = $"{defName} {label ?? string.Empty}";
-        for (int i = 0; i < LiquidKeywords.Length; i++)
-        {
-            if (combined.IndexOf(LiquidKeywords[i], StringComparison.OrdinalIgnoreCase) >= 0)
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return ContainsLiquidToken(defName) || ContainsLiquidToken(label);
     }
 
     public static bool CanPullFromRefrigeratedPipeNet(
         bool hasRefrigeration,
-        bool allowPullOverride,
+        bool? allowPullOverride,
         bool isOnDemandForImmediateDispense)
     {
-        return hasRefrigeration || allowPullOverride || isOnDemandForImmediateDispense;
+        if (isOnDemandForImmediateDispense)
+        {
+            return true;
+        }
+
+        return allowPullOverride ?? hasRefrigeration;
+    }
+
+    private static bool ContainsLiquidToken(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        int i = 0;
+        int len = text.Length;
+        while (i < len)
+        {
+            while (i < len && !char.IsLetter(text[i]))
+            {
+                i++;
+            }
+
+            if (i >= len)
+            {
+                break;
+            }
+
+            int start = i;
+            i++;
+            while (i < len && char.IsLetter(text[i]))
+            {
+                // Split CamelCase boundaries (e.g., "RawMilk" -> "Raw", "Milk")
+                if (char.IsUpper(text[i]) && char.IsLower(text[i - 1]))
+                {
+                    break;
+                }
+
+                i++;
+            }
+
+            ReadOnlySpan<char> token = text.AsSpan(start, i - start);
+            for (int k = 0; k < LiquidKeywordTokens.Length; k++)
+            {
+                if (token.Equals(LiquidKeywordTokens[k].AsSpan(), StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 }
