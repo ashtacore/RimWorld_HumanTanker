@@ -81,7 +81,7 @@ public sealed class JobDriver_FillFromPipeNet : JobDriver
         waitFill.initAction = () =>
         {
             Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
-            if (tank == null || !PipeSystemBridge.TryGetPipeNet(TargetA.Thing, out PipeNetHandle handle) || !handle.IsValid)
+            if (tank == null || !PipeSystemBridge.TryGetPipeNetForLiquid(TargetA.Thing, job.thingDefToCarry, out PipeNetHandle handle) || !handle.IsValid)
             {
                 EndJobWith(JobCondition.Incompletable);
                 return;
@@ -110,7 +110,7 @@ public sealed class JobDriver_FillFromPipeNet : JobDriver
             Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
             if (tank == null
                 || !PipeTransferCooldownRegistry.IsBuildingOperational(TargetA.Thing)
-                || !PipeSystemBridge.TryGetPipeNet(TargetA.Thing, out PipeNetHandle handle)
+                || !PipeSystemBridge.TryGetPipeNetForLiquid(TargetA.Thing, job.thingDefToCarry, out PipeNetHandle handle)
                 || !handle.IsValid)
             {
                 return;
@@ -206,7 +206,7 @@ public sealed class JobDriver_PumpToPipeNet : JobDriver
             if (tank == null
                 || TargetA.Thing == null
                 || PipeNetTransferRules.IsExcludedPumpBackBuilding(TargetA.Thing.def.defName)
-                || !PipeSystemBridge.TryGetPipeNet(TargetA.Thing, out PipeNetHandle handle)
+                || !PipeSystemBridge.TryGetPipeNetForLiquid(TargetA.Thing, job.thingDefToCarry, out PipeNetHandle handle)
                 || !handle.IsValid)
             {
                 EndJobWith(JobCondition.Incompletable);
@@ -239,7 +239,7 @@ public sealed class JobDriver_PumpToPipeNet : JobDriver
                 || TargetA.Thing == null
                 || !PipeTransferCooldownRegistry.IsBuildingOperational(TargetA.Thing)
                 || PipeNetTransferRules.IsExcludedPumpBackBuilding(TargetA.Thing.def.defName)
-                || !PipeSystemBridge.TryGetPipeNet(TargetA.Thing, out PipeNetHandle handle)
+                || !PipeSystemBridge.TryGetPipeNetForLiquid(TargetA.Thing, job.thingDefToCarry, out PipeNetHandle handle)
                 || !handle.IsValid)
             {
                 return;
