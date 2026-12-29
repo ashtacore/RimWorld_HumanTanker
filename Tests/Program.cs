@@ -19,6 +19,7 @@ internal static class Program
         Run("TankMath applies caravan weight factor and non-autofeed feeding penalty", TestCaravanMassAndNutrition);
         Run("DualTankAllocator handles single, linked dual, and independent dual chambers", TestDualTankAllocator);
         Run("KidneySurgeryRules allows missing slot, harvests intact, and blocks zero-kidney", TestKidneySurgeryRules);
+        Run("TankAttachmentLogic enforces install eligibility, Auto-Feed trigger, Refrigeration shift, and Fermentation", TestTankAttachmentLogic);
 
         Console.WriteLine();
         Console.WriteLine($"HumanTanker.Tests: {_passed} passed, {_failed} failed.");
@@ -322,5 +323,55 @@ internal static class Program
 
         KidneySurgeryDecision duplicate = KidneySurgeryRules.EvaluateDualTankSurgery(true, true, KidneySide.Right, true);
         AssertEqual(false, duplicate.Allowed, "Duplicate Dual Tank blocked");
+    }
+
+    private static void TestTankAttachmentLogic()
+    {
+        TankSettingsModel settings = new();
+
+        AssertEqual(false, TankAttachmentLogic.CanInstallAttachment(hasTank: false, alreadyHasAttachment: false), "Requires base tank");
+        AssertEqual(false, TankAttachmentLogic.CanInstallAttachment(hasTank: true, alreadyHasAttachment: true), "Blocks duplicate attachment");
+        AssertEqual(true, TankAttachmentLogic.CanInstallAttachment(hasTank: true, alreadyHasAttachment: false), "Allows valid attachment");
+
+        AssertEqual(true, TankAttachmentLogic.ShouldAutoFeed(true, 0.25f, 0.30f, false), "Triggers below threshold");
+        AssertEqual(false, TankAttachmentLogic.ShouldAutoFeed(true, 0.50f, 0.30f, false), "Skips above threshold");
+        AssertEqual(false, TankAttachmentLogic.ShouldAutoFeed(true, 0.10f, 0.30f, true), "Skips dead pawn");
+        AssertEqual(false, TankAttachmentLogic.ShouldAutoFeed(true, 0.10f, 0.30f, false, isFoodFrozen: true), "Skips frozen food need (deathrest)");
+        AssertNear(0.65f, TankAttachmentLogic.ComputeAutoFeedNutritionWanted(0.35f, 1.0f), 0.001f, "Wanted nutrition");
+
+        // Auto-Feed item eligibility: allows Paste/Milk, blocks Beer/drugs, blocks Hemogen for non-hemogenic
+        AssertEqual(true, TankAttachmentLogic.IsEligibleForAutoFeedFood(true, false, false, false, 0.9f, true), "Allows Nutrient Paste");
+        AssertEqual(false, TankAttachmentLogic.IsEligibleForAutoFeedFood(true, true, true, false, 0.08f, true), "Blocks Beer / drugs");
+        AssertEqual(false, TankAttachmentLogic.IsEligibleForAutoFeedFood(true, false, false, true, 0.1f, true), "Blocks HemogenPack as food");
+        AssertEqual(false, TankAttachmentLogic.IsEligibleForAutoFeedFood(true, false, false, false, 0.9f, false), "Respects FoodUtility.WillEat");
+        AssertEqual(true, TankAttachmentLogic.IsEligibleForAutoFeedHemogen(true, true, true, true, true), "Allows HemogenPack for hemogenic pawn");
+        AssertEqual(false, TankAttachmentLogic.IsEligibleForAutoFeedHemogen(true, true, false, true, true), "Blocks HemogenPack for non-hemogenic pawn");
+
+        // Spoilage suppression: Refrigeration suppresses all; Fermentation suppresses Wort so it doesn't rot at Day 5 before Day 6 completion
+        AssertEqual(true, TankAttachmentLogic.ShouldSuppressChamberSpoilage(true, false, false), "Refrigeration suppresses spoilage");
+        AssertEqual(true, TankAttachmentLogic.ShouldSuppressChamberSpoilage(false, true, true), "Fermentation suppresses Wort spoilage");
+        AssertEqual(false, TankAttachmentLogic.ShouldSuppressChamberSpoilage(false, true, false), "Fermentation does not refrigerate Milk/Paste");
+        AssertEqual(false, TankAttachmentLogic.ShouldSuppressChamberSpoilage(false, false, true), "Unrefrigerated/unfermented Wort rots normally");
+
+        // Fermentation progress dilution on partial Wort additions
+        AssertNear(0.25f, TankAttachmentLogic.DiluteFermentationProgress(0.50f, 10, 10), 0.001f, "Adding equal fresh Wort halves progress");
+
+        AssertNear(0f, TankAttachmentLogic.ComputeRefrigeratedComfyTempShift(settings, false), 0.001f, "No temp shift without fridge");
+        AssertNear(9f, TankAttachmentLogic.ComputeRefrigeratedComfyTempShift(settings, true), 0.001f, "Fridge +9C temp shift");
+
+        // Halfway through 6-day fermentation (3 days = 180,000 ticks)
+        FermentationStepResult mid = TankAttachmentLogic.AdvanceFermentation(0f, 180000, 6f, true, true);
+        AssertEqual(false, mid.Completed, "Not completed at 3/6 days");
+        AssertNear(0.50f, mid.NewProgress, 0.001f, "50% fermentation progress");
+
+        // Remaining 3 days completes fermentation and resets progress
+        FermentationStepResult done = TankAttachmentLogic.AdvanceFermentation(mid.NewProgress, 180000, 6f, true, true);
+        AssertEqual(true, done.Completed, "Completed at 6/6 days");
+        AssertNear(0f, done.NewProgress, 0.001f, "Resets progress on completion");
+
+        // Emptying wort resets fermentation progress
+        FermentationStepResult empty = TankAttachmentLogic.AdvanceFermentation(0.50f, 250, 6f, true, false);
+        AssertEqual(false, empty.Completed, "Empty tank does not complete");
+        AssertNear(0f, empty.NewProgress, 0.001f, "Empty tank resets progress");
     }
 }
