@@ -22,6 +22,7 @@ internal static class Program
         Run("TankAttachmentLogic enforces install eligibility, Auto-Feed trigger, Refrigeration shift, and Fermentation", TestTankAttachmentLogic);
         Run("LiquidFilterRules identifies vanilla/modded liquids and enforces refrigerated PipeNet pull guard", TestLiquidFilterRules);
         Run("BulkHaulPlanner batches nearest stacks up to capacity and guards ingest/refuel durations", TestBulkHaulPlanner);
+        Run("LivingVatRules enforces Emergency Vent and anti-thrash Living Vat draw guards", TestLivingVatRules);
 
         Console.WriteLine();
         Console.WriteLine($"HumanTanker.Tests: {_passed} passed, {_failed} failed.");
@@ -441,5 +442,23 @@ internal static class Program
         AssertEqual(2, picked.Count, "Picks 2 stacks to fill 10L");
         AssertEqual(1, picked[0], "Nearest stack first");
         AssertEqual(2, picked[1], "Second nearest stack next");
+    }
+
+    private static void TestLivingVatRules()
+    {
+        AssertEqual(true, LivingVatRules.CanEmergencyVent(true, false, true, true), "Alive spawned pawn with liquid can vent");
+        AssertEqual(false, LivingVatRules.CanEmergencyVent(true, false, false, true), "Despawned pawn cannot vent");
+        AssertEqual(false, LivingVatRules.CanEmergencyVent(true, false, true, false), "Empty tank cannot vent");
+        AssertEqual(false, LivingVatRules.CanEmergencyVent(true, true, true, true), "Dead pawn cannot vent");
+        AssertEqual(false, LivingVatRules.CanEmergencyVent(false, false, true, true), "Uncontrolled/hostile pawn cannot vent");
+
+        AssertEqual(true, LivingVatRules.CanDrawFromLivingVat(false, true, false, false, false, 2, 4), "Higher priority destination draws from stationary vat");
+        AssertEqual(false, LivingVatRules.CanDrawFromLivingVat(false, false, false, false, false, 2, 4), "Tankless pawn cannot be drawn from");
+        AssertEqual(false, LivingVatRules.CanDrawFromLivingVat(false, true, true, false, false, 2, 4), "Dead pawn cannot be drawn from");
+        AssertEqual(false, LivingVatRules.CanDrawFromLivingVat(true, true, false, false, false, 2, 4), "Pawn cannot draw from itself");
+        AssertEqual(false, LivingVatRules.CanDrawFromLivingVat(false, true, false, false, true, 2, 4), "Skips actively moving tanker");
+        AssertEqual(false, LivingVatRules.CanDrawFromLivingVat(false, true, false, true, false, 2, 4), "Skips hostile tanker");
+        AssertEqual(false, LivingVatRules.CanDrawFromLivingVat(false, true, false, false, false, 3, 3), "Equal priority blocked to prevent thrashing");
+        AssertEqual(false, LivingVatRules.CanDrawFromLivingVat(false, true, false, false, false, 4, 2), "Lower priority blocked to prevent thrashing");
     }
 }
