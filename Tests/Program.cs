@@ -516,13 +516,17 @@ internal static class Program
 
     private static void TestPrisonerTankWorkRules()
     {
-        AssertEqual(true, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, false, false, false, false, true, true), "Healthy awake prisoner tanker works");
-        AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(false, true, false, false, false, false, false, true, true), "Non-prisoner excluded");
-        AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, false, false, false, false, false, false, true, true), "Tankless prisoner excluded");
-        AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, false, false, true, false, true, true), "Prison-breaking prisoner excluded");
-        AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, false, true, false, false, true, true), "Mental-state prisoner excluded");
-        AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, false, false, false, true, true, true), "Medical-rest prisoner excluded");
-        AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, false, false, false, false, false, true), "Sleeping prisoner excluded");
-        AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, false, false, false, false, true, false), "No manipulation excluded");
+        AssertEqual(true, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, true, false, false, false, false, false, true, true), "Healthy awake prisoner tanker on home map works");
+        AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(false, true, false, true, false, false, false, false, false, true, true), "Non-prisoner excluded");
+        AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, false, false, true, false, false, false, false, false, true, true), "Non-home-map prisoner excluded so escape works");
+        AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, true, true, false, false, false, false, false, true, true), "Released prisoner excluded");
+        AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, false, false, false, false, false, false, true, true), "Tankless prisoner excluded");
+        AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, true, true, false, false, false, false, true, true), "Dead prisoner excluded");
+        AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, true, false, true, false, false, false, true, true), "Downed prisoner excluded");
+        AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, true, false, false, true, false, false, true, true), "Mental-state prisoner excluded");
+        AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, true, false, false, false, true, false, true, true), "Prison-breaking prisoner excluded");
+        AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, true, false, false, false, false, true, true, true), "Medical-rest prisoner excluded");
+        AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, true, false, false, false, false, false, false, true), "Sleeping prisoner excluded");
+        AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, true, false, false, false, false, false, true, false), "No manipulation excluded");
     }
 }

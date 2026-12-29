@@ -67,10 +67,11 @@ public sealed class JobDriver_DispenseTank : JobDriver
             }
 
             int remaining = ComputeDispenseCount(tank, targetDef, map, TargetA.Cell, job.count);
+            StoragePriority destPriority = GetCellPriority(map, TargetA.Cell);
             while (remaining > 0)
             {
                 int batch = Math.Min(remaining, targetDef.stackLimit);
-                if (!tank.TryExtractLiquid(targetDef, batch, out Thing? extracted) || extracted == null)
+                if (!tank.TryExtractLiquidForDestinationPriority(targetDef, batch, destPriority, out Thing? extracted) || extracted == null)
                 {
                     break;
                 }
@@ -96,7 +97,8 @@ public sealed class JobDriver_DispenseTank : JobDriver
 
     private static int ComputeDispenseCount(Hediff_HumanTank tank, ThingDef def, Map map, IntVec3 cell, int jobCount)
     {
-        int stored = tank.CountStored(def);
+        StoragePriority destPriority = GetCellPriority(map, cell);
+        int stored = tank.CountExtractableForPriority(def, destPriority);
         if (stored <= 0)
         {
             return 0;
@@ -105,5 +107,11 @@ public sealed class JobDriver_DispenseTank : JobDriver
         int cap = jobCount > 0 ? Math.Min(stored, jobCount) : stored;
         int cellSpace = cell.GetItemStackSpaceLeftFor(map, def);
         return Math.Min(cap, Math.Max(0, cellSpace));
+    }
+
+    private static StoragePriority GetCellPriority(Map map, IntVec3 cell)
+    {
+        SlotGroup? group = cell.GetSlotGroup(map);
+        return group != null ? group.Settings.Priority : StoragePriority.Unstored;
     }
 }

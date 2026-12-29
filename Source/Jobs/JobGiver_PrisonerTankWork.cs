@@ -31,6 +31,8 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
             Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
             if (!PrisonerTankWorkRules.CanPrisonerDoTankWork(
                     isPrisonerOfColony: pawn.IsPrisonerOfColony,
+                    isOnPlayerHomeMap: pawn.Map.IsPlayerHome,
+                    isReleased: pawn.guest?.Released == true,
                     hasTank: tank != null,
                     isDead: pawn.Dead,
                     isDowned: pawn.Downed,
@@ -161,17 +163,12 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
         for (int i = 0; i < haulables.Count; i++)
         {
             Thing t = haulables[i];
-            if (t == null || t.Destroyed || !t.Spawned || t.IsBurning() || t.IsForbidden(Faction.OfPlayer))
+            if (t == null || t.Destroyed || !t.Spawned || t.IsBurning() || t.IsForbidden(Faction.OfPlayer) || t.IsForbidden(pawn))
             {
                 continue;
             }
 
             if (!LiquidCatalog.IsStorableLiquid(t.def) || tank.EstimateCanAddCount(t.def, t.stackCount) <= 0)
-            {
-                continue;
-            }
-
-            if (!ShouldPrisonerPullStack(pawn, tank, t))
             {
                 continue;
             }
@@ -183,6 +180,11 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
             }
 
             if (!pawn.CanReserveAndReach(t, PathEndMode.ClosestTouch, Danger.Some))
+            {
+                continue;
+            }
+
+            if (!ShouldPrisonerPullStack(pawn, tank, t))
             {
                 continue;
             }
@@ -212,13 +214,13 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
             for (int i = 0; i < sameDef.Count; i++)
             {
                 Thing other = sameDef[i];
-                if (other == bestFirst || other.Destroyed || !other.Spawned || other.IsBurning() || other.IsForbidden(Faction.OfPlayer))
+                if (other == bestFirst || other.Destroyed || !other.Spawned || other.IsBurning() || other.IsForbidden(Faction.OfPlayer) || other.IsForbidden(pawn))
                 {
                     continue;
                 }
 
-                if (!ShouldPrisonerPullStack(pawn, tank, other)
-                    || !pawn.CanReserveAndReach(other, PathEndMode.ClosestTouch, Danger.Some))
+                if (!pawn.CanReserveAndReach(other, PathEndMode.ClosestTouch, Danger.Some)
+                    || !ShouldPrisonerPullStack(pawn, tank, other))
                 {
                     continue;
                 }

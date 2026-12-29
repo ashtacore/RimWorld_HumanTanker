@@ -4,6 +4,8 @@ public static class PrisonerTankWorkRules
 {
     public static bool CanPrisonerDoTankWork(
         bool isPrisonerOfColony,
+        bool isOnPlayerHomeMap,
+        bool isReleased,
         bool hasTank,
         bool isDead,
         bool isDowned,
@@ -14,6 +16,8 @@ public static class PrisonerTankWorkRules
         bool capableOfManipulation)
     {
         return isPrisonerOfColony
+            && isOnPlayerHomeMap
+            && !isReleased
             && hasTank
             && !isDead
             && !isDowned
@@ -22,10 +26,5 @@ public static class PrisonerTankWorkRules
             && !shouldSeekMedicalRest
             && isAwake
             && capableOfManipulation;
-    }
-
-    public static bool ShouldAttemptDispenseFirst(float storedLiters, bool hasReachableBetterStorage)
-    {
-        return storedLiters > 0f && hasReachableBetterStorage;
     }
 }
