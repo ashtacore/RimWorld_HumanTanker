@@ -21,6 +21,13 @@
     <allowOpportunisticPrefix>true</allowOpportunisticPrefix>
   </JobDef>
 
+  <JobDef>
+    <defName>HumanTanker_DrawFromVat</defName>
+    <driverClass>HumanTanker.Jobs.JobDriver_DrawFromVat</driverClass>
+    <reportString>drawing liquid from TargetA.</reportString>
+    <allowOpportunisticPrefix>true</allowOpportunisticPrefix>
+  </JobDef>
+
   <WorkTypeDef>
     <defName>HumanTanker_TankFill</defName>
     <labelShort>Tank fill</labelShort>
@@ -76,6 +83,19 @@
     <verb>fill tank</verb>
     <gerund>filling tank</gerund>
     <priorityInType>18</priorityInType>
+    <requiredCapacities>
+      <li>Manipulation</li>
+    </requiredCapacities>
+  </WorkGiverDef>
+
+  <WorkGiverDef>
+    <defName>HumanTanker_WorkGiver_DrawFromVat</defName>
+    <label>draw liquid from living tank</label>
+    <giverClass>HumanTanker.Jobs.WorkGiver_DrawFromVat</giverClass>
+    <workType>Hauling</workType>
+    <verb>draw liquid</verb>
+    <gerund>drawing liquid</gerund>
+    <priorityInType>16</priorityInType>
     <requiredCapacities>
       <li>Manipulation</li>
     </requiredCapacities>

@@ -436,19 +436,105 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
 
     public void DrainAllToMap()
     {
+        VentChamber(VentTarget.Both, spawnFuelFilth: false);
+    }
+
+    public void VentChamber(VentTarget target, bool spawnFuelFilth = true)
+    {
         Map? map = pawn?.MapHeld;
         IntVec3 pos = pawn?.PositionHeld ?? IntVec3.Invalid;
+        bool ventedChemfuel = false;
 
+        if (target is VentTarget.ChamberA or VentTarget.Both)
+        {
+            if (ChamberALiquidDef != null && string.Equals(ChamberALiquidDef.defName, "Chemfuel", StringComparison.Ordinal))
+            {
+                ventedChemfuel = true;
+            }
+
+            DropOrClearChamber(_chamberA, map, pos);
+            _fermentationProgressA = 0f;
+        }
+
+        if (target is VentTarget.ChamberB or VentTarget.Both)
+        {
+            if (ChamberBLiquidDef != null && string.Equals(ChamberBLiquidDef.defName, "Chemfuel", StringComparison.Ordinal))
+            {
+                ventedChemfuel = true;
+            }
+
+            DropOrClearChamber(_chamberB, map, pos);
+            _fermentationProgressB = 0f;
+        }
+
+        if (spawnFuelFilth && ventedChemfuel && map != null && pos.IsValid)
+        {
+            ThingDef? fuelFilth = DefDatabase<ThingDef>.GetNamedSilentFail("Filth_Fuel");
+            if (fuelFilth != null)
+            {
+                FilthMaker.TryMakeFilth(pos, map, fuelFilth);
+            }
+        }
+    }
+
+    private static void DropOrClearChamber(ThingOwner<Thing> chamber, Map? map, IntVec3 pos)
+    {
         if (map != null && pos.IsValid)
         {
-            _chamberA.TryDropAll(pos, map, ThingPlaceMode.Near);
-            _chamberB.TryDropAll(pos, map, ThingPlaceMode.Near);
+            chamber.TryDropAll(pos, map, ThingPlaceMode.Near);
         }
         else
         {
-            _chamberA.ClearAndDestroyContents();
-            _chamberB.ClearAndDestroyContents();
+            chamber.ClearAndDestroyContents();
         }
+    }
+
+    public override IEnumerable<Gizmo> GetGizmos()
+    {
+        foreach (Gizmo g in base.GetGizmos())
+        {
+            yield return g;
+        }
+
+        if (pawn == null)
+        {
+            yield break;
+        }
+
+        bool playerControlledOrPrisoner = pawn.IsColonistPlayerControlled
+            || pawn.IsSlaveOfColony
+            || pawn.IsPrisonerOfColony;
+
+        if (!LivingVatRules.CanEmergencyVent(playerControlledOrPrisoner, pawn.Dead, pawn.Spawned, StoredLiters > 0f))
+        {
+            yield break;
+        }
+
+        yield return new Command_Action
+        {
+            defaultLabel = "Vent tank",
+            defaultDesc = "Rapidly dump stored liquid from the internal tank onto the floor.",
+            icon = TexButton.Drop,
+            action = () =>
+            {
+                bool hasA = _chamberA.Count > 0;
+                bool hasB = IsDualTank && _chamberB.Count > 0;
+                if (IsDualTank && !ChambersLinked && hasA && hasB)
+                {
+                    List<FloatMenuOption> options =
+                    [
+                        new FloatMenuOption($"Vent Chamber A ({ChamberALiquidDef?.LabelCap ?? "Empty"})", () => VentChamber(VentTarget.ChamberA)),
+                        new FloatMenuOption($"Vent Chamber B ({ChamberBLiquidDef?.LabelCap ?? "Empty"})", () => VentChamber(VentTarget.ChamberB)),
+                        new FloatMenuOption("Vent both chambers", () => VentChamber(VentTarget.Both))
+                    ];
+                    Find.WindowStack.Add(new FloatMenu(options));
+                }
+                else
+                {
+                    VentChamber(VentTarget.Both);
+                }
+            }
+        };
     }
 
     public override void Notify_SurgicallyRemoved(Pawn surgeon)
