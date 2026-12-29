@@ -661,10 +661,21 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
         SpawnInstalledAttachmentsToMap();
     }
 
+    private bool _deferDrainOnRemoval;
+
+    public bool DeferDrainOnRemoval
+    {
+        get => _deferDrainOnRemoval;
+        set => _deferDrainOnRemoval = value;
+    }
+
     public override void PostRemoved()
     {
         base.PostRemoved();
-        DrainAllToMap();
+        if (!_deferDrainOnRemoval)
+        {
+            DrainAllToMap();
+        }
 
         if (IsDualTank && pawn?.health?.hediffSet != null)
         {

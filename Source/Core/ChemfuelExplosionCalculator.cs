@@ -44,9 +44,10 @@ public static class ChemfuelExplosionCalculator
             ? Math.Clamp(settings.CompressedChemfuelExplosionMultiplier, 1f, 2f)
             : 1f;
 
-        float rawRadius = (VanillaBaseRadius + VanillaRadiusPerUnit * storedChemfuelUnits) * compMult;
+        // Matches RimWorld 1.7 CompExplosive.ExplosiveRadius(): baseRadius + Sqrt((stackCount - 1) * expandPerStack)
+        float vanillaRadius = VanillaBaseRadius + MathF.Sqrt(Math.Max(0, storedChemfuelUnits - 1) * VanillaRadiusPerUnit);
         float maxRadius = Math.Clamp(settings.ChemfuelExplosionMaxRadius, 2f, 15f);
-        float fireRadius = Math.Clamp(rawRadius, VanillaBaseRadius, maxRadius);
+        float fireRadius = Math.Clamp(vanillaRadius * compMult, VanillaBaseRadius, maxRadius);
 
         float rawDamage = (15f + MathF.Min(60f, storedChemfuelUnits * 0.20f)) * compMult;
         int fireDamage = Math.Clamp((int)MathF.Round(rawDamage), 15, 120);

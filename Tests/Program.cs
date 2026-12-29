@@ -473,15 +473,17 @@ internal static class Program
         AssertEqual(false, ChemfuelExplosionCalculator.ShouldDetonateOnHit(true, 0, true, true, false, false), "Empty chemfuel tank does not detonate");
         AssertEqual(false, ChemfuelExplosionCalculator.ShouldDetonateOnHit(true, 50, false, true, false, false), "Non-projectile hit does not detonate");
 
-        ChemfuelExplosionSpec small = ChemfuelExplosionCalculator.ComputeExplosion(settings, 50, hasCompressionValve: false);
-        ChemfuelExplosionSpec large = ChemfuelExplosionCalculator.ComputeExplosion(settings, 200, hasCompressionValve: false);
-        ChemfuelExplosionSpec compressed = ChemfuelExplosionCalculator.ComputeExplosion(settings, 100, hasCompressionValve: true);
-        ChemfuelExplosionSpec uncompressed = ChemfuelExplosionCalculator.ComputeExplosion(settings, 100, hasCompressionValve: false);
-        ChemfuelExplosionSpec capped = ChemfuelExplosionCalculator.ComputeExplosion(settings, 2000, hasCompressionValve: true);
+        ChemfuelExplosionSpec stack150 = ChemfuelExplosionCalculator.ComputeExplosion(settings, 150, hasCompressionValve: false);
+        ChemfuelExplosionSpec basic200 = ChemfuelExplosionCalculator.ComputeExplosion(settings, 200, hasCompressionValve: false);
+        ChemfuelExplosionSpec dual400 = ChemfuelExplosionCalculator.ComputeExplosion(settings, 400, hasCompressionValve: false);
+        ChemfuelExplosionSpec compressed200 = ChemfuelExplosionCalculator.ComputeExplosion(settings, 200, hasCompressionValve: true);
+        ChemfuelExplosionSpec capped = ChemfuelExplosionCalculator.ComputeExplosion(settings, 5000, hasCompressionValve: true);
 
-        AssertEqual(true, large.FireRadius > small.FireRadius && large.FireDamage > small.FireDamage, "More chemfuel scales radius and damage");
-        AssertEqual(true, compressed.FireRadius > uncompressed.FireRadius && compressed.FireDamage > uncompressed.FireDamage, "Compression Valve amplifies blast");
-        AssertNear(settings.ChemfuelExplosionMaxRadius, capped.FireRadius, 0.001f, "Fire radius respects max cap");
-        AssertNear(large.FireRadius + settings.BoneShrapnelExtraRadius, large.ShrapnelRadius, 0.001f, "Bone shrapnel flies further than fireball");
+        // Vanilla 150-unit CompExplosive parity: 1.1 + Sqrt(149 * 0.037) ~= 3.448
+        AssertNear(3.448f, stack150.FireRadius, 0.02f, "Vanilla 150-unit sqrt radius parity");
+        AssertEqual(true, dual400.FireRadius > basic200.FireRadius && dual400.FireDamage > basic200.FireDamage, "200 -> 400 chemfuel scales uncapped");
+        AssertEqual(true, compressed200.FireRadius > basic200.FireRadius && compressed200.FireDamage > basic200.FireDamage, "Compression Valve amplifies 200-unit blast");
+        AssertNear(settings.ChemfuelExplosionMaxRadius, capped.FireRadius, 0.001f, "Extreme chemfuel respects max cap");
+        AssertNear(basic200.FireRadius + settings.BoneShrapnelExtraRadius, basic200.ShrapnelRadius, 0.001f, "Bone shrapnel flies further than fireball");
     }
 }
