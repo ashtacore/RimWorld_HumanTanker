@@ -510,6 +510,18 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
         VentChamber(VentTarget.Both, spawnFuelFilth: false, allowDestroyIfUnspawned: true);
     }
 
+    public void DestroyContentsAndAttachmentsForDetonation()
+    {
+        _chamberA.ClearAndDestroyContents();
+        _chamberB.ClearAndDestroyContents();
+        _hasAutoFeed = false;
+        _hasRefrigeration = false;
+        _hasCompressionValve = false;
+        _hasFermentation = false;
+        _fermentationProgressA = 0f;
+        _fermentationProgressB = 0f;
+    }
+
     public void VentChamber(VentTarget target, bool spawnFuelFilth = true, bool allowDestroyIfUnspawned = false)
     {
         Map? map = pawn?.MapHeld;
@@ -649,10 +661,21 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
         SpawnInstalledAttachmentsToMap();
     }
 
+    private bool _deferDrainOnRemoval;
+
+    public bool DeferDrainOnRemoval
+    {
+        get => _deferDrainOnRemoval;
+        set => _deferDrainOnRemoval = value;
+    }
+
     public override void PostRemoved()
     {
         base.PostRemoved();
-        DrainAllToMap();
+        if (!_deferDrainOnRemoval)
+        {
+            DrainAllToMap();
+        }
 
         if (IsDualTank && pawn?.health?.hediffSet != null)
         {
