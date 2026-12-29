@@ -500,12 +500,16 @@ internal static class Program
         AssertEqual(false, TankerWorkPriorityRules.ShouldDeferToMatchedTanker(true, false, 2, true, 1, 100f, 2025f, false), "Forced orders never defer");
         AssertEqual(false, TankerWorkPriorityRules.ShouldDeferToMatchedTanker(false, true, 2, true, 1, 100f, 2025f, false), "Matched tanker never defers");
         AssertEqual(false, TankerWorkPriorityRules.ShouldDeferToMatchedTanker(false, false, 2, true, 2, 5000f, 2025f, false), "Far tanker outside radius does not defer");
+        AssertEqual(false, TankerWorkPriorityRules.ShouldDeferToMatchedTanker(false, false, 2, true, 1, 100f, 2025f, true), "Starvation grace window prevents deferral");
 
         TankerDeferralTracker tracker = new(deferralWindowTicks: 120, starvationGraceTicks: 300);
-        AssertEqual(false, tracker.IsInStarvationGraceWindow(42, 1000), "Not in grace before first deferral");
-        tracker.RecordDeferral(42, 1000);
-        AssertEqual(false, tracker.IsInStarvationGraceWindow(42, 1050), "Within active deferral window");
-        AssertEqual(true, tracker.IsInStarvationGraceWindow(42, 1150), "Enters starvation grace after 120 ticks");
-        AssertEqual(false, tracker.IsInStarvationGraceWindow(42, 1500), "Resets cleanly after grace expires");
+        AssertEqual(false, tracker.IsInStarvationGraceWindow(1, 42, 1000), "Not in grace before first deferral");
+        tracker.RecordDeferral(1, 42, 1000);
+        tracker.RecordDeferral(2, 42, 1050); // Different map does not wipe map 1
+        AssertEqual(false, tracker.IsInStarvationGraceWindow(1, 42, 1119), "Tick 119 still in deferral window");
+        AssertEqual(true, tracker.IsInStarvationGraceWindow(1, 42, 1120), "Exact boundary tick 120 enters grace");
+        AssertEqual(false, tracker.IsInStarvationGraceWindow(2, 42, 1120), "Map 2 isolated from map 1 grace");
+        AssertEqual(false, tracker.IsInStarvationGraceWindow(1, 42, 1420), "Exact expiry tick 420 clears grace");
+        AssertEqual(false, tracker.IsInStarvationGraceWindow(2, 42, 900), "Clock rewind clears stale entry");
     }
 }

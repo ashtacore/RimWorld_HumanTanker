@@ -48,12 +48,15 @@ public static class TankerWorkPriorityRules
 }
 
 /// <summary>
-/// Tracks per-target deferral timestamps so a non-tanker only defers briefly to a nearby tanker;
+/// Tracks per-(map, target) deferral timestamps so a non-tanker only defers briefly to a nearby tanker;
 /// if the tanker does not claim the target within the window, non-tankers take it so work never stalls.
 /// </summary>
 public sealed class TankerDeferralTracker
 {
-    private readonly Dictionary<int, int> _firstDeferredTickByTarget = new();
+    private const int PruneThreshold = 128;
+
+    private readonly Dictionary<(int MapId, int TargetKey), int> _firstDeferredTick = new();
+    private readonly List<(int MapId, int TargetKey)> _pruneBuffer = new();
     private readonly int _deferralWindowTicks;
     private readonly int _starvationGraceTicks;
 
@@ -65,9 +68,12 @@ public sealed class TankerDeferralTracker
         _starvationGraceTicks = starvationGraceTicks;
     }
 
-    public bool IsInStarvationGraceWindow(int targetKey, int currentTick)
+    public int TrackedCount => _firstDeferredTick.Count;
+
+    public bool IsInStarvationGraceWindow(int mapId, int targetKey, int currentTick)
     {
-        if (!_firstDeferredTickByTarget.TryGetValue(targetKey, out int firstTick))
+        (int, int) key = (mapId, targetKey);
+        if (!_firstDeferredTick.TryGetValue(key, out int firstTick))
         {
             return false;
         }
@@ -75,23 +81,48 @@ public sealed class TankerDeferralTracker
         int elapsed = currentTick - firstTick;
         if (elapsed < 0 || elapsed >= _deferralWindowTicks + _starvationGraceTicks)
         {
-            _firstDeferredTickByTarget.Remove(targetKey);
+            _firstDeferredTick.Remove(key);
             return false;
         }
 
         return elapsed >= _deferralWindowTicks;
     }
 
-    public void RecordDeferral(int targetKey, int currentTick)
+    public void RecordDeferral(int mapId, int targetKey, int currentTick)
     {
-        if (!_firstDeferredTickByTarget.ContainsKey(targetKey))
+        if (_firstDeferredTick.Count >= PruneThreshold)
         {
-            _firstDeferredTickByTarget[targetKey] = currentTick;
+            PruneExpired(currentTick);
+        }
+
+        (int, int) key = (mapId, targetKey);
+        if (!_firstDeferredTick.ContainsKey(key))
+        {
+            _firstDeferredTick[key] = currentTick;
+        }
+    }
+
+    public void PruneExpired(int currentTick)
+    {
+        _pruneBuffer.Clear();
+        int expiry = _deferralWindowTicks + _starvationGraceTicks;
+        foreach (KeyValuePair<(int MapId, int TargetKey), int> kvp in _firstDeferredTick)
+        {
+            int elapsed = currentTick - kvp.Value;
+            if (elapsed < 0 || elapsed >= expiry)
+            {
+                _pruneBuffer.Add(kvp.Key);
+            }
+        }
+
+        for (int i = 0; i < _pruneBuffer.Count; i++)
+        {
+            _firstDeferredTick.Remove(_pruneBuffer[i]);
         }
     }
 
     public void Clear()
     {
-        _firstDeferredTickByTarget.Clear();
+        _firstDeferredTick.Clear();
     }
 }

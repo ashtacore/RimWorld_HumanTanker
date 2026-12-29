@@ -10,21 +10,49 @@ using Verse.AI;
 
 namespace HumanTanker.Patches;
 
+public readonly struct BillScanContext
+{
+    public readonly WorkGiver_DoBill? Scanner;
+    public readonly Pawn? Pawn;
+    public readonly Thing? Bench;
+    public readonly bool Forced;
+
+    public BillScanContext(WorkGiver_DoBill? scanner, Pawn? pawn, Thing? bench, bool forced)
+    {
+        Scanner = scanner;
+        Pawn = pawn;
+        Bench = bench;
+        Forced = forced;
+    }
+}
+
 internal static class TankerWorkAffinity
 {
     private static readonly TankerDeferralTracker Tracker = new();
-    private static int _lastMapId = -1;
+    private static Game? _lastGame;
 
     [ThreadStatic]
-    private static bool _inForcedBillScan;
+    private static BillScanContext _activeBillScan;
 
-    public static bool InForcedBillScan => _inForcedBillScan;
+    public static BillScanContext ActiveBillScan => _activeBillScan;
 
-    public static IDisposable EnterForcedBillScan(bool forced) => new ForcedScope(forced);
+    public static BillScanContext PushBillScan(WorkGiver_DoBill? scanner, Pawn? pawn, Thing? bench, bool forced)
+    {
+        BillScanContext prev = _activeBillScan;
+        bool effectiveForced = forced || (pawn != null && FloatMenuMakerMap.makingFor == pawn);
+        _activeBillScan = new BillScanContext(scanner, pawn, bench, effectiveForced);
+        return prev;
+    }
+
+    public static void PopBillScan(BillScanContext previous)
+    {
+        _activeBillScan = previous;
+    }
 
     public static bool ShouldDeferNonTanker(
         Pawn candidate,
         Thing target,
+        WorkGiver? workGiver,
         WorkTypeDef? workType,
         bool forced,
         bool candidateIsMatchedTanker,
@@ -35,22 +63,26 @@ internal static class TankerWorkAffinity
             return false;
         }
 
-        Map map = candidate.Map;
-        if (_lastMapId != map.uniqueID)
-        {
-            _lastMapId = map.uniqueID;
-            Tracker.Clear();
-        }
-
-        int currentTick = Find.TickManager?.TicksGame ?? 0;
-        int targetKey = target.thingIDNumber;
-        bool inGrace = Tracker.IsInStarvationGraceWindow(targetKey, currentTick);
-        if (inGrace)
+        if (candidate.workSettings is not { EverWork: true })
         {
             return false;
         }
 
-        int candidatePriority = candidate.workSettings?.GetPriority(workType) ?? 0;
+        if (!ReferenceEquals(_lastGame, Current.Game))
+        {
+            _lastGame = Current.Game;
+            Tracker.Clear();
+        }
+
+        Map map = candidate.Map;
+        int currentTick = Find.TickManager?.TicksGame ?? 0;
+        int targetKey = target.thingIDNumber;
+        if (Tracker.IsInStarvationGraceWindow(map.uniqueID, targetKey, currentTick))
+        {
+            return false;
+        }
+
+        int candidatePriority = candidate.workSettings.GetPriority(workType);
         bool foundTanker = false;
         int bestTankerPriority = int.MaxValue;
         float bestDistSq = float.MaxValue;
@@ -59,17 +91,36 @@ internal static class TankerWorkAffinity
         for (int i = 0; i < colonists.Count; i++)
         {
             Pawn other = colonists[i];
-            if (other == candidate || other.Dead || other.Downed || other.Drafted || other.InMentalState || other.InBed())
+            if (other == candidate
+                || other.Dead
+                || other.Downed
+                || other.Drafted
+                || other.InMentalState
+                || other.InBed()
+                || !other.Awake()
+                || (other.jobs?.jobQueue?.Count ?? 0) > 0)
             {
                 continue;
             }
 
-            if (!IsIdleOrWandering(other))
+            if (other.workSettings is not { EverWork: true } || !IsIdleOrWandering(other))
             {
                 continue;
             }
 
-            int otherPriority = other.workSettings?.GetPriority(workType) ?? 0;
+            if (other.WorkTypeIsDisabled(workType))
+            {
+                continue;
+            }
+
+            if (workGiver != null
+                && (other.WorkTagIsDisabled(workGiver.def.workTags)
+                    || workGiver.MissingRequiredCapacity(other) != null))
+            {
+                continue;
+            }
+
+            int otherPriority = other.workSettings.GetPriority(workType);
             if (!TankerWorkPriorityRules.TankerHasEqualOrHigherPriority(candidatePriority, otherPriority))
             {
                 continue;
@@ -77,6 +128,11 @@ internal static class TankerWorkAffinity
 
             Hediff_HumanTank? otherTank = TankUtility.TryGetTank(other);
             if (otherTank == null || !tankerMatches(other, otherTank))
+            {
+                continue;
+            }
+
+            if (target.IsForbidden(other))
             {
                 continue;
             }
@@ -112,7 +168,7 @@ internal static class TankerWorkAffinity
 
         if (defer)
         {
-            Tracker.RecordDeferral(targetKey, currentTick);
+            Tracker.RecordDeferral(map.uniqueID, targetKey, currentTick);
         }
 
         return defer;
@@ -125,27 +181,6 @@ internal static class TankerWorkAffinity
             || cur == JobDefOf.Wait_Wander
             || cur == JobDefOf.GotoWander
             || cur == JobDefOf.Wait;
-    }
-
-    private sealed class ForcedScope : IDisposable
-    {
-        private readonly bool _prev;
-        private bool _disposed;
-
-        public ForcedScope(bool forced)
-        {
-            _prev = _inForcedBillScan;
-            _inForcedBillScan = forced;
-        }
-
-        public void Dispose()
-        {
-            if (!_disposed)
-            {
-                _disposed = true;
-                _inForcedBillScan = _prev;
-            }
-        }
     }
 }
 
@@ -165,16 +200,32 @@ public static class Patch_WorkGiver_Refuel_TankerPreference
             return;
         }
 
+        int needed = comp.GetFuelCountToFullyRefuel();
+        bool atomic = comp.Props.atomicFueling;
+
+        bool TankCanRefuel(Hediff_HumanTank tank)
+        {
+            ThingDef? fuelDef = tank.FindFirstMatchingFuelDef(comp.Props.fuelFilter);
+            if (fuelDef == null)
+            {
+                return false;
+            }
+
+            int stored = tank.CountStored(fuelDef);
+            return stored > 0 && (!atomic || stored >= needed);
+        }
+
         Hediff_HumanTank? candidateTank = TankUtility.TryGetTank(pawn);
-        bool candidateMatched = candidateTank != null && candidateTank.FindFirstMatchingFuelDef(comp.Props.fuelFilter) != null;
+        bool candidateMatched = candidateTank != null && TankCanRefuel(candidateTank);
 
         if (TankerWorkAffinity.ShouldDeferNonTanker(
                 pawn,
                 t,
+                __instance,
                 __instance.def?.workType,
                 forced,
                 candidateMatched,
-                (_, otherTank) => otherTank.FindFirstMatchingFuelDef(comp.Props.fuelFilter) != null))
+                (_, otherTank) => TankCanRefuel(otherTank)))
         {
             __result = false;
         }
@@ -204,6 +255,7 @@ public static class Patch_WorkGiver_Milk_TankerPreference
         if (TankerWorkAffinity.ShouldDeferNonTanker(
                 pawn,
                 animal,
+                __instance,
                 __instance.def?.workType,
                 forced,
                 candidateMatched,
@@ -217,14 +269,14 @@ public static class Patch_WorkGiver_Milk_TankerPreference
 [HarmonyPatch(typeof(WorkGiver_DoBill), nameof(WorkGiver_DoBill.JobOnThing), typeof(Pawn), typeof(Thing), typeof(bool))]
 public static class Patch_WorkGiver_DoBill_ForcedScope
 {
-    public static void Prefix(bool forced, out IDisposable __state)
+    public static void Prefix(WorkGiver_DoBill __instance, Pawn pawn, Thing thing, bool forced, out BillScanContext __state)
     {
-        __state = TankerWorkAffinity.EnterForcedBillScan(forced);
+        __state = TankerWorkAffinity.PushBillScan(__instance, pawn, thing, forced);
     }
 
-    public static void Finalizer(IDisposable? __state)
+    public static void Finalizer(BillScanContext __state)
     {
-        __state?.Dispose();
+        TankerWorkAffinity.PopBillScan(__state);
     }
 }
 
@@ -233,13 +285,21 @@ public static class Patch_Bill_LiquidCraft_TankerPreference
 {
     public static void Postfix(Bill __instance, Pawn p, ref bool __result, bool __runOriginal)
     {
-        if (!__runOriginal || !__result || TankerWorkAffinity.InForcedBillScan || p == null || p.Drafted)
+        if (!__runOriginal || !__result || p == null || p.Drafted)
+        {
+            return;
+        }
+
+        // Only activate inside an unforced WorkGiver_DoBill.JobOnThing scan for this exact pawn & bench
+        // (avoids interfering with OptimalWork's SkillRoutingAdapter candidate probes or external callers)
+        BillScanContext active = TankerWorkAffinity.ActiveBillScan;
+        if (active.Scanner == null || active.Forced || active.Pawn != p)
         {
             return;
         }
 
         RecipeDef? recipe = __instance?.recipe;
-        if (recipe?.products == null || recipe.products.Count == 0 || __instance?.billStack?.billGiver is not Thing bench)
+        if (recipe?.products == null || recipe.products.Count == 0 || __instance?.billStack?.billGiver is not Thing bench || active.Bench != bench)
         {
             return;
         }
@@ -260,13 +320,19 @@ public static class Patch_Bill_LiquidCraft_TankerPreference
             return;
         }
 
-        WorkTypeDef? workType = recipe.requiredGiverWorkType ?? WorkTypeDefOf.Crafting;
+        WorkTypeDef? workType = recipe.requiredGiverWorkType ?? active.Scanner.def?.workType;
+        if (workType == null)
+        {
+            return;
+        }
+
         Hediff_HumanTank? candidateTank = TankUtility.TryGetTank(p);
         bool candidateMatched = candidateTank != null && candidateTank.EstimateCanAddCount(liquidProduct, 1) > 0;
 
         if (TankerWorkAffinity.ShouldDeferNonTanker(
                 p,
                 bench,
+                active.Scanner,
                 workType,
                 forced: false,
                 candidateMatched,
@@ -278,6 +344,26 @@ public static class Patch_Bill_LiquidCraft_TankerPreference
                     }
 
                     if (__instance.PawnRestriction != null && __instance.PawnRestriction != otherPawn)
+                    {
+                        return false;
+                    }
+
+                    if (__instance.SlavesOnly && !otherPawn.IsSlave)
+                    {
+                        return false;
+                    }
+
+                    if (__instance.MechsOnly)
+                    {
+                        return false;
+                    }
+
+                    if (ModsConfig.BiotechActive && recipe.mechanitorOnlyRecipe && !MechanitorUtility.IsMechanitor(otherPawn))
+                    {
+                        return false;
+                    }
+
+                    if (recipe.FirstSkillRequirementPawnDoesntSatisfy(otherPawn) != null)
                     {
                         return false;
                     }
