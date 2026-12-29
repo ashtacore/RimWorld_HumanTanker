@@ -1,0 +1,10 @@
+**/bin/
+**/obj/
+/HumanTanker/Assemblies/
+.vs/
+.idea/
+*.user
+*.suo
+*.zip
+*.rws
+*.log
