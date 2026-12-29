@@ -20,6 +20,7 @@ internal static class Program
         Run("DualTankAllocator handles single, linked dual, and independent dual chambers", TestDualTankAllocator);
         Run("KidneySurgeryRules allows missing slot, harvests intact, and blocks zero-kidney", TestKidneySurgeryRules);
         Run("TankAttachmentLogic enforces install eligibility, Auto-Feed trigger, Refrigeration shift, and Fermentation", TestTankAttachmentLogic);
+        Run("LiquidFilterRules identifies vanilla/modded liquids and enforces refrigerated PipeNet pull guard", TestLiquidFilterRules);
 
         Console.WriteLine();
         Console.WriteLine($"HumanTanker.Tests: {_passed} passed, {_failed} failed.");
@@ -373,5 +374,27 @@ internal static class Program
         FermentationStepResult empty = TankAttachmentLogic.AdvanceFermentation(0.50f, 250, 6f, true, false);
         AssertEqual(false, empty.Completed, "Empty tank does not complete");
         AssertNear(0f, empty.NewProgress, 0.001f, "Empty tank resets progress");
+    }
+
+    private static void TestLiquidFilterRules()
+    {
+        AssertEqual(true, LiquidFilterRules.IsStorableLiquid("Chemfuel", "chemfuel", true, false, false, false), "Built-in Chemfuel");
+        AssertEqual(true, LiquidFilterRules.IsStorableLiquid("Milk", "milk", true, false, false, false), "Built-in Milk");
+        AssertEqual(true, LiquidFilterRules.IsStorableLiquid("MealNutrientPaste", "nutrient paste meal", true, false, false, false), "Built-in Nutrient Paste");
+        AssertEqual(true, LiquidFilterRules.IsStorableLiquid("Beer", "beer", true, false, true, true), "Built-in Beer (ingestible bottle)");
+        AssertEqual(true, LiquidFilterRules.IsStorableLiquid("HemogenPack", "hemogen pack", true, false, false, false), "Built-in Hemogen");
+        AssertEqual(true, LiquidFilterRules.IsStorableLiquid("Mod_BerryJuice", "berry juice", true, false, true, false), "Modded fluid food");
+        AssertEqual(true, LiquidFilterRules.IsStorableLiquid("Mod_ColdBrew", "cold brew coffee", true, false, false, true), "Modded drink sound");
+        AssertEqual(false, LiquidFilterRules.IsStorableLiquid("Steel", "steel", true, false, false, false), "Rejects Steel");
+        AssertEqual(false, LiquidFilterRules.IsStorableLiquid("Gun_MilkBlaster", "milk blaster", true, true, false, false), "Rejects non-ingestible weapons");
+        AssertEqual(false, LiquidFilterRules.IsStorableLiquid("Leather_Thrumbo", "thrumbofur", true, false, false, false), "Rejects Thrumbofur substring false positive");
+        AssertEqual(false, LiquidFilterRules.IsStorableLiquid("MechSerumHealer", "healer mech serum", true, false, false, false), "Rejects MechSerum substring false positive");
+        AssertEqual(false, LiquidFilterRules.IsStorableLiquid("UnfinishedMusicalInstrument", "unfinished musical instrument", false, false, false, false), "Rejects non-storable unfinished items");
+
+        AssertEqual(false, LiquidFilterRules.CanPullFromRefrigeratedPipeNet(false, null, false), "Unrefrigerated tank blocks passive refrigerated pull by default");
+        AssertEqual(true, LiquidFilterRules.CanPullFromRefrigeratedPipeNet(true, null, false), "Refrigerated tank allows passive pull by default");
+        AssertEqual(false, LiquidFilterRules.CanPullFromRefrigeratedPipeNet(true, false, false), "Refrigerated tank respects explicit OFF override");
+        AssertEqual(true, LiquidFilterRules.CanPullFromRefrigeratedPipeNet(false, true, false), "Unrefrigerated tank respects explicit ON override");
+        AssertEqual(true, LiquidFilterRules.CanPullFromRefrigeratedPipeNet(false, false, true), "On-demand immediate dispense allows pull");
     }
 }
