@@ -29,6 +29,11 @@
       <Steel>45</Steel>
       <ComponentIndustrial>4</ComponentIndustrial>
     </costList>
+    <graphicData>
+      <texPath>Things/Implants/HumanTanker_BasicTank</texPath>
+      <graphicClass>Graphic_Single</graphicClass>
+      <color>(255,255,255)</color>
+    </graphicData>
     <statBases>
       <Mass>2.5</Mass>
       <WorkToMake>14000</WorkToMake>
@@ -114,6 +119,11 @@
       <Plasteel>25</Plasteel>
       <ComponentSpacer>4</ComponentSpacer>
     </costList>
+    <graphicData>
+      <texPath>Things/Implants/HumanTanker_DualTank</texPath>
+      <graphicClass>Graphic_Single</graphicClass>
+      <color>(255,255,255)</color>
+    </graphicData>
     <statBases>
       <Mass>3.5</Mass>
       <WorkToMake>24000</WorkToMake>
