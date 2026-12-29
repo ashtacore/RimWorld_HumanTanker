@@ -25,6 +25,7 @@ internal static class Program
         Run("LivingVatRules enforces Emergency Vent and anti-thrash Living Vat draw guards", TestLivingVatRules);
         Run("ChemfuelExplosionCalculator scales blast, compression bonus, shrapnel radius, and hit-part gating", TestChemfuelExplosion);
         Run("TankerWorkPriorityRules respects player work priority, forced orders, and starvation grace", TestTankerWorkPriorityRules);
+        Run("PrisonerTankWorkRules gates prisoner tanker jobs on safety, health, and breaking state", TestPrisonerTankWorkRules);
 
         Console.WriteLine();
         Console.WriteLine($"HumanTanker.Tests: {_passed} passed, {_failed} failed.");
@@ -511,5 +512,21 @@ internal static class Program
         AssertEqual(false, tracker.IsInStarvationGraceWindow(2, 42, 1120), "Map 2 isolated from map 1 grace");
         AssertEqual(false, tracker.IsInStarvationGraceWindow(1, 42, 1420), "Exact expiry tick 420 clears grace");
         AssertEqual(false, tracker.IsInStarvationGraceWindow(2, 42, 900), "Clock rewind clears stale entry");
+    }
+
+    private static void TestPrisonerTankWorkRules()
+    {
+        AssertEqual(true, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, true, false, false, false, false, false, true, true), "Healthy awake prisoner tanker on home map works");
+        AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(false, true, false, true, false, false, false, false, false, true, true), "Non-prisoner excluded");
+        AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, false, false, true, false, false, false, false, false, true, true), "Non-home-map prisoner excluded so escape works");
+        AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, true, true, false, false, false, false, false, true, true), "Released prisoner excluded");
+        AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, false, false, false, false, false, false, true, true), "Tankless prisoner excluded");
+        AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, true, true, false, false, false, false, true, true), "Dead prisoner excluded");
+        AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, true, false, true, false, false, false, true, true), "Downed prisoner excluded");
+        AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, true, false, false, true, false, false, true, true), "Mental-state prisoner excluded");
+        AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, true, false, false, false, true, false, true, true), "Prison-breaking prisoner excluded");
+        AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, true, false, false, false, false, true, true, true), "Medical-rest prisoner excluded");
+        AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, true, false, false, false, false, false, false, true), "Sleeping prisoner excluded");
+        AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, true, false, false, false, false, false, true, false), "No manipulation excluded");
     }
 }

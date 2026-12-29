@@ -67,7 +67,7 @@ public sealed class JobDriver_FillTank : JobDriver
         {
             Thing? thing = TargetA.Thing;
             Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
-            if (thing == null || thing.Destroyed || !thing.Spawned || thing.IsForbidden(pawn) || tank == null)
+            if (thing == null || thing.Destroyed || !thing.Spawned || IsThingForbiddenForActor(thing) || tank == null)
             {
                 EndJobWith(JobCondition.Incompletable);
                 return;
@@ -93,7 +93,7 @@ public sealed class JobDriver_FillTank : JobDriver
         {
             Thing? thing = TargetA.Thing;
             Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
-            if (thing != null && !thing.Destroyed && thing.Spawned && !thing.IsForbidden(pawn) && tank != null)
+            if (thing != null && !thing.Destroyed && thing.Spawned && !IsThingForbiddenForActor(thing) && tank != null)
             {
                 tank.TryAddLiquid(thing);
             }
@@ -129,5 +129,10 @@ public sealed class JobDriver_FillTank : JobDriver
         yield return waitPump;
         yield return applyPump;
         yield return jumpIfMore;
+    }
+
+    private bool IsThingForbiddenForActor(Thing thing)
+    {
+        return thing.IsForbidden(pawn) || (pawn.IsPrisonerOfColony && thing.IsForbidden(Faction.OfPlayer));
     }
 }
