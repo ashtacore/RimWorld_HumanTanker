@@ -3,6 +3,7 @@
   <!-- Auto-Feed Module -->
   <ThingDef ParentName="BodyPartProstheticMakeableBase">
     <defName>HumanTanker_AutoFeedModule</defName>
+    <techHediffsTags Inherit="False" />
     <label>tank auto-feed module</label>
     <description>A peristaltic micro-valve attachment for a human liquid tank. Automatically delivers nutritious fluids from the tank as needed, bypassing the tank's 15% feeding efficiency penalty.</description>
     <descriptionHyperlinks>
@@ -53,6 +54,7 @@
   <!-- Refrigeration Unit -->
   <ThingDef ParentName="BodyPartBionicBase">
     <defName>HumanTanker_RefrigerationUnit</defName>
+    <techHediffsTags Inherit="False" />
     <label>tank refrigeration unit</label>
     <description>A solid-state thermoelectric chiller for a human liquid tank. Prevents stored perishables from rotting, but shifts the host's comfortable temperature band upward.</description>
     <descriptionHyperlinks>
@@ -103,6 +105,7 @@
   <!-- Compression Valve -->
   <ThingDef ParentName="BodyPartBionicBase">
     <defName>HumanTanker_CompressionValve</defName>
+    <techHediffsTags Inherit="False" />
     <label>tank compression valve</label>
     <description>A high-pressure regulator attachment for a human liquid tank that doubles total storage capacity by compressing stored fluids.</description>
     <descriptionHyperlinks>
@@ -153,6 +156,7 @@
   <!-- Fermentation Module -->
   <ThingDef ParentName="BodyPartProstheticMakeableBase">
     <defName>HumanTanker_FermentationModule</defName>
+    <techHediffsTags Inherit="False" />
     <label>tank fermentation module</label>
     <description>A thermally stabilized bioreactor liner for a human liquid tank that ferments stored wort into beer inside the host.</description>
     <descriptionHyperlinks>

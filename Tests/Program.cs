@@ -335,8 +335,26 @@ internal static class Program
 
         AssertEqual(true, TankAttachmentLogic.ShouldAutoFeed(true, 0.25f, 0.30f, false), "Triggers below threshold");
         AssertEqual(false, TankAttachmentLogic.ShouldAutoFeed(true, 0.50f, 0.30f, false), "Skips above threshold");
-        AssertEqual(false, TankAttachmentLogic.ShouldAutoFeed(true, 0.10f, 0.30f, true), "Skips dead/unconscious");
+        AssertEqual(false, TankAttachmentLogic.ShouldAutoFeed(true, 0.10f, 0.30f, true), "Skips dead pawn");
+        AssertEqual(false, TankAttachmentLogic.ShouldAutoFeed(true, 0.10f, 0.30f, false, isFoodFrozen: true), "Skips frozen food need (deathrest)");
         AssertNear(0.65f, TankAttachmentLogic.ComputeAutoFeedNutritionWanted(0.35f, 1.0f), 0.001f, "Wanted nutrition");
+
+        // Auto-Feed item eligibility: allows Paste/Milk, blocks Beer/drugs, blocks Hemogen for non-hemogenic
+        AssertEqual(true, TankAttachmentLogic.IsEligibleForAutoFeedFood(true, false, false, false, 0.9f, true), "Allows Nutrient Paste");
+        AssertEqual(false, TankAttachmentLogic.IsEligibleForAutoFeedFood(true, true, true, false, 0.08f, true), "Blocks Beer / drugs");
+        AssertEqual(false, TankAttachmentLogic.IsEligibleForAutoFeedFood(true, false, false, true, 0.1f, true), "Blocks HemogenPack as food");
+        AssertEqual(false, TankAttachmentLogic.IsEligibleForAutoFeedFood(true, false, false, false, 0.9f, false), "Respects FoodUtility.WillEat");
+        AssertEqual(true, TankAttachmentLogic.IsEligibleForAutoFeedHemogen(true, true, true, true, true), "Allows HemogenPack for hemogenic pawn");
+        AssertEqual(false, TankAttachmentLogic.IsEligibleForAutoFeedHemogen(true, true, false, true, true), "Blocks HemogenPack for non-hemogenic pawn");
+
+        // Spoilage suppression: Refrigeration suppresses all; Fermentation suppresses Wort so it doesn't rot at Day 5 before Day 6 completion
+        AssertEqual(true, TankAttachmentLogic.ShouldSuppressChamberSpoilage(true, false, false), "Refrigeration suppresses spoilage");
+        AssertEqual(true, TankAttachmentLogic.ShouldSuppressChamberSpoilage(false, true, true), "Fermentation suppresses Wort spoilage");
+        AssertEqual(false, TankAttachmentLogic.ShouldSuppressChamberSpoilage(false, true, false), "Fermentation does not refrigerate Milk/Paste");
+        AssertEqual(false, TankAttachmentLogic.ShouldSuppressChamberSpoilage(false, false, true), "Unrefrigerated/unfermented Wort rots normally");
+
+        // Fermentation progress dilution on partial Wort additions
+        AssertNear(0.25f, TankAttachmentLogic.DiluteFermentationProgress(0.50f, 10, 10), 0.001f, "Adding equal fresh Wort halves progress");
 
         AssertNear(0f, TankAttachmentLogic.ComputeRefrigeratedComfyTempShift(settings, false), 0.001f, "No temp shift without fridge");
         AssertNear(9f, TankAttachmentLogic.ComputeRefrigeratedComfyTempShift(settings, true), 0.001f, "Fridge +9C temp shift");

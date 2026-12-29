@@ -119,6 +119,6 @@ public sealed class StatPart_TankRefrigeratedComfyTemp : StatPart
             return null;
         }
 
-        return $"Refrigerated liquid tank: +{shift:F1} C";
+        return $"Refrigerated liquid tank: {shift.ToStringTemperatureOffset("F1")}";
     }
 }

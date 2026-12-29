@@ -191,14 +191,29 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder
         }
 
         int added = 0;
+        bool isWort = string.Equals(source.def.defName, "Wort", StringComparison.Ordinal);
         if (plan.AddToChamberA > 0)
         {
-            added += TransferToChamber(source, _chamberA, plan.AddToChamberA);
+            int existingWortA = isWort ? CountDefInChamber(_chamberA, source.def) : 0;
+            int addedA = TransferToChamber(source, _chamberA, plan.AddToChamberA);
+            if (isWort && addedA > 0)
+            {
+                _fermentationProgressA = TankAttachmentLogic.DiluteFermentationProgress(_fermentationProgressA, existingWortA, addedA);
+            }
+
+            added += addedA;
         }
 
         if (plan.AddToChamberB > 0 && !source.Destroyed && source.stackCount > 0)
         {
-            added += TransferToChamber(source, _chamberB, plan.AddToChamberB);
+            int existingWortB = isWort ? CountDefInChamber(_chamberB, source.def) : 0;
+            int addedB = TransferToChamber(source, _chamberB, plan.AddToChamberB);
+            if (isWort && addedB > 0)
+            {
+                _fermentationProgressB = TankAttachmentLogic.DiluteFermentationProgress(_fermentationProgressB, existingWortB, addedB);
+            }
+
+            added += addedB;
         }
 
         return added;
@@ -221,11 +236,22 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder
         }
     }
 
+    public override void Notify_SurgicallyRemoved(Pawn surgeon)
+    {
+        base.Notify_SurgicallyRemoved(surgeon);
+        SpawnInstalledAttachmentsToMap();
+    }
+
+    public override void Notify_SurgicallyReplaced(Pawn surgeon)
+    {
+        base.Notify_SurgicallyReplaced(surgeon);
+        SpawnInstalledAttachmentsToMap();
+    }
+
     public override void PostRemoved()
     {
         base.PostRemoved();
         DrainAllToMap();
-        SpawnInstalledAttachmentsToMap();
 
         if (IsDualTank && pawn?.health?.hediffSet != null)
         {
@@ -260,6 +286,8 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder
         _chamberA ??= new ThingOwner<Thing>(this);
         _chamberB ??= new ThingOwner<Thing>(_chamberBHolder);
         _capacityLimitFraction = Math.Clamp(float.IsFinite(_capacityLimitFraction) ? _capacityLimitFraction : 1f, 0f, 1f);
+        _fermentationProgressA = float.IsFinite(_fermentationProgressA) ? Math.Clamp(_fermentationProgressA, 0f, 1f) : 0f;
+        _fermentationProgressB = float.IsFinite(_fermentationProgressB) ? Math.Clamp(_fermentationProgressB, 0f, 1f) : 0f;
     }
 
     public IThingHolder? ParentHolder => pawn;
@@ -278,13 +306,15 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder
     public override void Tick()
     {
         base.Tick();
-        if (!HasRefrigeration)
+
+        if (!TankAttachmentLogic.ShouldSuppressChamberSpoilage(_hasRefrigeration, _hasFermentation, ChamberHoldsFermentable(_chamberA)))
         {
             _chamberA.DoTick();
-            if (IsDualTank)
-            {
-                _chamberB.DoTick();
-            }
+        }
+
+        if (IsDualTank && !TankAttachmentLogic.ShouldSuppressChamberSpoilage(_hasRefrigeration, _hasFermentation, ChamberHoldsFermentable(_chamberB)))
+        {
+            _chamberB.DoTick();
         }
 
         if (pawn != null && pawn.IsHashIntervalTick(PeriodicCheckIntervalTicks))
@@ -298,30 +328,43 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder
     {
         Map? map = pawn?.MapHeld;
         IntVec3 pos = pawn?.PositionHeld ?? IntVec3.Invalid;
-        if (map == null || !pos.IsValid)
+        if (map != null && pos.IsValid)
         {
-            return;
+            if (_hasAutoFeed) GenPlace.TryPlaceThing(ThingMaker.MakeThing(HumanTankerDefOf.HumanTanker_AutoFeedModule), pos, map, ThingPlaceMode.Near);
+            if (_hasRefrigeration) GenPlace.TryPlaceThing(ThingMaker.MakeThing(HumanTankerDefOf.HumanTanker_RefrigerationUnit), pos, map, ThingPlaceMode.Near);
+            if (_hasCompressionValve) GenPlace.TryPlaceThing(ThingMaker.MakeThing(HumanTankerDefOf.HumanTanker_CompressionValve), pos, map, ThingPlaceMode.Near);
+            if (_hasFermentation) GenPlace.TryPlaceThing(ThingMaker.MakeThing(HumanTankerDefOf.HumanTanker_FermentationModule), pos, map, ThingPlaceMode.Near);
         }
 
-        if (_hasAutoFeed) GenPlace.TryPlaceThing(ThingMaker.MakeThing(HumanTankerDefOf.HumanTanker_AutoFeedModule), pos, map, ThingPlaceMode.Near);
-        if (_hasRefrigeration) GenPlace.TryPlaceThing(ThingMaker.MakeThing(HumanTankerDefOf.HumanTanker_RefrigerationUnit), pos, map, ThingPlaceMode.Near);
-        if (_hasCompressionValve) GenPlace.TryPlaceThing(ThingMaker.MakeThing(HumanTankerDefOf.HumanTanker_CompressionValve), pos, map, ThingPlaceMode.Near);
-        if (_hasFermentation) GenPlace.TryPlaceThing(ThingMaker.MakeThing(HumanTankerDefOf.HumanTanker_FermentationModule), pos, map, ThingPlaceMode.Near);
+        _hasAutoFeed = false;
+        _hasRefrigeration = false;
+        _hasCompressionValve = false;
+        _hasFermentation = false;
+        _fermentationProgressA = 0f;
+        _fermentationProgressB = 0f;
     }
 
     private void TryProcessAutoFeed()
     {
-        if (pawn?.needs?.food == null)
+        if (!_hasAutoFeed || pawn == null || pawn.Dead)
         {
             return;
         }
 
-        Need_Food food = pawn.needs.food;
+        TryProcessAutoFeedHemogen();
+
+        Need_Food? food = pawn.needs?.food;
+        if (food == null)
+        {
+            return;
+        }
+
         if (!TankAttachmentLogic.ShouldAutoFeed(
                 _hasAutoFeed,
                 food.CurLevelPercentage,
                 HumanTankerMod.Settings.AutoFeedThreshold,
-                pawn.Dead))
+                pawn.Dead,
+                pawn.Deathresting))
         {
             return;
         }
@@ -339,6 +382,76 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder
         }
     }
 
+    private void TryProcessAutoFeedHemogen()
+    {
+        if (!ModsConfig.BiotechActive || pawn?.genes == null)
+        {
+            return;
+        }
+
+        Gene_Hemogen? hemogenGene = pawn.genes.GetFirstGeneOfType<Gene_Hemogen>();
+        if (hemogenGene == null)
+        {
+            return;
+        }
+
+        if (TryConsumeHemogenFromChamber(_chamberA, hemogenGene))
+        {
+            return;
+        }
+
+        if (IsDualTank)
+        {
+            TryConsumeHemogenFromChamber(_chamberB, hemogenGene);
+        }
+    }
+
+    private bool TryConsumeHemogenFromChamber(ThingOwner<Thing> chamber, Gene_Hemogen hemogenGene)
+    {
+        if (pawn == null)
+        {
+            return false;
+        }
+
+        for (int i = chamber.Count - 1; i >= 0; i--)
+        {
+            Thing thing = chamber[i];
+            if (thing == null || thing.Destroyed)
+            {
+                continue;
+            }
+
+            bool isHemogenPack = string.Equals(thing.def.defName, "HemogenPack", StringComparison.Ordinal);
+            if (!TankAttachmentLogic.IsEligibleForAutoFeedHemogen(
+                    thing.IngestibleNow,
+                    isHemogenPack,
+                    pawnIsHemogenic: true,
+                    hemogenGene.hemogenPacksAllowed,
+                    hemogenGene.ShouldConsumeHemogenNow()))
+            {
+                continue;
+            }
+
+            using (TankUtility.EnterAutoFeedScope())
+            {
+                float gained = thing.Ingested(pawn, 0f);
+                if (gained > 0f && pawn.needs?.food != null)
+                {
+                    pawn.needs.food.CurLevel = MathF.Min(pawn.needs.food.MaxLevel, pawn.needs.food.CurLevel + gained);
+                }
+            }
+
+            if (thing.Destroyed || thing.stackCount <= 0)
+            {
+                chamber.Remove(thing);
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
     private float ConsumeNutritiousFromChamber(ThingOwner<Thing> chamber, float nutritionWanted)
     {
         if (pawn?.needs?.food == null || nutritionWanted <= 0f)
@@ -350,13 +463,23 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder
         for (int i = chamber.Count - 1; i >= 0 && gainedTotal < nutritionWanted; i--)
         {
             Thing thing = chamber[i];
-            if (thing == null || thing.Destroyed || !thing.def.IsIngestible || thing.def.ingestible == null)
+            if (thing == null || thing.Destroyed || thing.def.ingestible == null)
             {
                 continue;
             }
 
+            bool isHemogenPack = string.Equals(thing.def.defName, "HemogenPack", StringComparison.Ordinal);
+            bool isNeverForNutrition = thing.def.ingestible.preferability == FoodPreferability.NeverForNutrition;
             float unitNutrition = thing.GetStatValue(StatDefOf.Nutrition);
-            if (unitNutrition <= 0f)
+            bool willEat = FoodUtility.WillEat(pawn, thing, pawn, careIfNotAcceptableForTitle: false);
+
+            if (!TankAttachmentLogic.IsEligibleForAutoFeedFood(
+                    thing.IngestibleNow,
+                    thing.def.IsDrug,
+                    isNeverForNutrition,
+                    isHemogenPack,
+                    unitNutrition,
+                    willEat))
             {
                 continue;
             }
@@ -379,6 +502,35 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder
         }
 
         return gainedTotal;
+    }
+
+    private static bool ChamberHoldsFermentable(ThingOwner<Thing> chamber)
+    {
+        for (int i = 0; i < chamber.Count; i++)
+        {
+            Thing thing = chamber[i];
+            if (thing != null && !thing.Destroyed && string.Equals(thing.def.defName, "Wort", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static int CountDefInChamber(ThingOwner<Thing> chamber, ThingDef defToCount)
+    {
+        int total = 0;
+        for (int i = 0; i < chamber.Count; i++)
+        {
+            Thing thing = chamber[i];
+            if (thing != null && !thing.Destroyed && thing.def == defToCount)
+            {
+                total += thing.stackCount;
+            }
+        }
+
+        return total;
     }
 
     private void TryProcessFermentation(int elapsedTicks)
