@@ -50,6 +50,7 @@ public static class PipeSystemBridge
     private static bool _available;
     private static Type? _compResourceType;
     private static Type? _compResourceStorageType;
+    private static Type? _compConvertToThingType;
     private static PropertyInfo? _compPipeNetProp;
     private static PropertyInfo? _compPropsProp;
     private static FieldInfo? _propsPipeNetField;
@@ -153,10 +154,26 @@ public static class PipeSystemBridge
             return false;
         }
 
+        bool buildingHasEndpoint = false;
+        for (int i = 0; i < twc.AllComps.Count; i++)
+        {
+            ThingComp comp = twc.AllComps[i];
+            if (comp != null && IsEndpointComp(comp))
+            {
+                buildingHasEndpoint = true;
+                break;
+            }
+        }
+
         for (int i = 0; i < twc.AllComps.Count; i++)
         {
             ThingComp comp = twc.AllComps[i];
             if (comp == null || !_compResourceType!.IsInstanceOfType(comp))
+            {
+                continue;
+            }
+
+            if (!EqualMilkingRules.ShouldIncludePipeComp(buildingHasEndpoint, IsEndpointComp(comp)))
             {
                 continue;
             }
@@ -168,6 +185,12 @@ public static class PipeSystemBridge
         }
 
         return results.Count > 0;
+    }
+
+    private static bool IsEndpointComp(ThingComp comp)
+    {
+        return (_compResourceStorageType != null && _compResourceStorageType.IsInstanceOfType(comp))
+            || (_compConvertToThingType != null && _compConvertToThingType.IsInstanceOfType(comp));
     }
 
     /// <summary>
@@ -324,6 +347,7 @@ public static class PipeSystemBridge
             _compResourceType = GenTypes.GetTypeInAnyAssembly("PipeSystem.CompResource");
             Type? pipeNetType = GenTypes.GetTypeInAnyAssembly("PipeSystem.PipeNet");
             _compResourceStorageType = GenTypes.GetTypeInAnyAssembly("PipeSystem.CompResourceStorage");
+            _compConvertToThingType = GenTypes.GetTypeInAnyAssembly("PipeSystem.CompConvertToThing");
             Type? compPropsType = GenTypes.GetTypeInAnyAssembly("PipeSystem.CompProperties_Resource");
 
             if (_compResourceType == null || pipeNetType == null || _compResourceStorageType == null || compPropsType == null)

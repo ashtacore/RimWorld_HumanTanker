@@ -30,33 +30,41 @@ public static class EqualMilkingIntegration
     {
         RegisterPipeNets();
 
-        Type? compType = GenTypes.GetTypeInAnyAssembly("EqualMilking.CompEquallyMilkable");
-        Type? machineType = GenTypes.GetTypeInAnyAssembly("EqualMilking.Building_Milking");
-        if (compType == null || machineType == null)
+        try
         {
-            return;
-        }
+            Type? compType = GenTypes.GetTypeInAnyAssembly("EqualMilking.CompEquallyMilkable");
+            Type? machineType = GenTypes.GetTypeInAnyAssembly("EqualMilking.Building_Milking");
+            if (compType == null || machineType == null)
+            {
+                return;
+            }
 
-        MethodInfo? target = AccessTools.Method(compType, "Gathered", [typeof(Pawn), machineType]);
-        if (target == null)
+            MethodInfo? target = AccessTools.Method(compType, "Gathered", [typeof(Pawn), machineType]);
+            if (target == null)
+            {
+                HumanTankerLog.Warning("Equal Milking detected, but CompEquallyMilkable.Gathered(Pawn, Building_Milking) was not found; skipping Equal Milking direct capture hook.");
+                return;
+            }
+
+            MethodInfo? prefix = AccessTools.Method(typeof(EqualMilkingIntegration), nameof(Gathered_Prefix));
+            MethodInfo? finalizer = AccessTools.Method(typeof(EqualMilkingIntegration), nameof(Gathered_Finalizer));
+            if (prefix == null || finalizer == null)
+            {
+                return;
+            }
+
+            harmony.Patch(
+                target,
+                prefix: new HarmonyMethod(prefix),
+                finalizer: new HarmonyMethod(finalizer));
+            IsPatched = true;
+            HumanTankerLog.Debug("Equal Milking soft integration patched CompEquallyMilkable.Gathered cleanly.");
+        }
+        catch (Exception ex)
         {
-            HumanTankerLog.Warning("Equal Milking detected, but CompEquallyMilkable.Gathered(Pawn, Building_Milking) was not found; skipping Equal Milking direct capture hook.");
-            return;
+            IsPatched = false;
+            HumanTankerLog.Warning($"Equal Milking soft integration failed to patch safely; core patches remain active. Details: {ex.Message}");
         }
-
-        MethodInfo? prefix = AccessTools.Method(typeof(EqualMilkingIntegration), nameof(Gathered_Prefix));
-        MethodInfo? finalizer = AccessTools.Method(typeof(EqualMilkingIntegration), nameof(Gathered_Finalizer));
-        if (prefix == null || finalizer == null)
-        {
-            return;
-        }
-
-        harmony.Patch(
-            target,
-            prefix: new HarmonyMethod(prefix),
-            finalizer: new HarmonyMethod(finalizer));
-        IsPatched = true;
-        HumanTankerLog.Debug("Equal Milking soft integration patched CompEquallyMilkable.Gathered cleanly.");
     }
 
     private static void Gathered_Prefix(Pawn doer, object? machine, out IDisposable? __state)

@@ -45,4 +45,13 @@ public static class EqualMilkingRules
 
         return -1;
     }
+
+    /// <summary>
+    /// On buildings with endpoint comps (CompResourceStorage or CompConvertToThing, such as EM_MilkTap
+    /// or EM_HumanMilkTap), ignore passive pass-through CompResource comps so cross-net taps do not leak.
+    /// </summary>
+    public static bool ShouldIncludePipeComp(bool buildingHasAnyEndpointComp, bool compIsEndpointComp)
+    {
+        return !buildingHasAnyEndpointComp || compIsEndpointComp;
+    }
 }
