@@ -24,6 +24,7 @@ internal static class Program
         Run("BulkHaulPlanner batches nearest stacks up to capacity and guards ingest/refuel durations", TestBulkHaulPlanner);
         Run("LivingVatRules enforces Emergency Vent and anti-thrash Living Vat draw guards", TestLivingVatRules);
         Run("ChemfuelExplosionCalculator scales blast, compression bonus, shrapnel radius, and hit-part gating", TestChemfuelExplosion);
+        Run("TankerWorkPriorityRules respects player work priority, forced orders, and starvation grace", TestTankerWorkPriorityRules);
 
         Console.WriteLine();
         Console.WriteLine($"HumanTanker.Tests: {_passed} passed, {_failed} failed.");
@@ -485,5 +486,26 @@ internal static class Program
         AssertEqual(true, compressed200.FireRadius > basic200.FireRadius && compressed200.FireDamage > basic200.FireDamage, "Compression Valve amplifies 200-unit blast");
         AssertNear(settings.ChemfuelExplosionMaxRadius, capped.FireRadius, 0.001f, "Extreme chemfuel respects max cap");
         AssertNear(basic200.FireRadius + settings.BoneShrapnelExtraRadius, basic200.ShrapnelRadius, 0.001f, "Bone shrapnel flies further than fireball");
+    }
+
+    private static void TestTankerWorkPriorityRules()
+    {
+        // Player work priority: 1 is higher than 2; 0 is disabled
+        AssertEqual(true, TankerWorkPriorityRules.TankerHasEqualOrHigherPriority(2, 1), "Priority 1 beats 2");
+        AssertEqual(true, TankerWorkPriorityRules.TankerHasEqualOrHigherPriority(2, 2), "Equal priority 2 matches 2");
+        AssertEqual(false, TankerWorkPriorityRules.TankerHasEqualOrHigherPriority(1, 2), "Lower tanker priority 2 does not beat 1");
+        AssertEqual(false, TankerWorkPriorityRules.TankerHasEqualOrHigherPriority(2, 0), "Disabled tanker never preempts");
+
+        AssertEqual(true, TankerWorkPriorityRules.ShouldDeferToMatchedTanker(false, false, 2, true, 2, 400f, 2025f, false), "Defers to nearby equal-priority tanker");
+        AssertEqual(false, TankerWorkPriorityRules.ShouldDeferToMatchedTanker(true, false, 2, true, 1, 100f, 2025f, false), "Forced orders never defer");
+        AssertEqual(false, TankerWorkPriorityRules.ShouldDeferToMatchedTanker(false, true, 2, true, 1, 100f, 2025f, false), "Matched tanker never defers");
+        AssertEqual(false, TankerWorkPriorityRules.ShouldDeferToMatchedTanker(false, false, 2, true, 2, 5000f, 2025f, false), "Far tanker outside radius does not defer");
+
+        TankerDeferralTracker tracker = new(deferralWindowTicks: 120, starvationGraceTicks: 300);
+        AssertEqual(false, tracker.IsInStarvationGraceWindow(42, 1000), "Not in grace before first deferral");
+        tracker.RecordDeferral(42, 1000);
+        AssertEqual(false, tracker.IsInStarvationGraceWindow(42, 1050), "Within active deferral window");
+        AssertEqual(true, tracker.IsInStarvationGraceWindow(42, 1150), "Enters starvation grace after 120 ticks");
+        AssertEqual(false, tracker.IsInStarvationGraceWindow(42, 1500), "Resets cleanly after grace expires");
     }
 }
