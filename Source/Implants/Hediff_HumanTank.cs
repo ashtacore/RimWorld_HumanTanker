@@ -149,7 +149,137 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
 
     public float StoredLiters => StoredLitersA + StoredLitersB;
 
+    public float RemainingEffectiveCapacityLiters => MathF.Max(0f, EffectiveCapacityLiters - StoredLiters);
+
     public float FillFraction => TankMath.ComputeFillFraction(StoredLiters, TotalCapacityLiters);
+
+    public int EstimateCanAddCount(ThingDef? def, int requestedCount)
+    {
+        if (def == null || requestedCount <= 0 || !AllowsLiquid(def))
+        {
+            return 0;
+        }
+
+        TankAllocationPlan plan = DualTankAllocator.PlanInsertion(
+            IsDualTank,
+            ChambersLinked,
+            TotalCapacityLiters,
+            CapacityLimitFraction,
+            def.defName,
+            def.BaseMass,
+            requestedCount,
+            ChamberALiquidDef?.defName,
+            StoredLitersA,
+            ChamberBLiquidDef?.defName,
+            StoredLitersB);
+        return plan.TotalAdded;
+    }
+
+    public int CountStored(ThingDef? def)
+    {
+        if (def == null)
+        {
+            return 0;
+        }
+
+        int total = CountDefInChamber(_chamberA, def);
+        if (IsDualTank)
+        {
+            total += CountDefInChamber(_chamberB, def);
+        }
+
+        return total;
+    }
+
+    public ThingDef? FindFirstMatchingFuelDef(ThingFilter? fuelFilter)
+    {
+        if (fuelFilter == null)
+        {
+            return null;
+        }
+
+        if (ChamberALiquidDef != null && fuelFilter.Allows(ChamberALiquidDef))
+        {
+            return ChamberALiquidDef;
+        }
+
+        if (IsDualTank && ChamberBLiquidDef != null && fuelFilter.Allows(ChamberBLiquidDef))
+        {
+            return ChamberBLiquidDef;
+        }
+
+        return null;
+    }
+
+    public ThingDef? GetFirstDispenseCandidateDef(Map? map, IntVec3 cell)
+    {
+        if (map == null || !cell.IsValid)
+        {
+            return null;
+        }
+
+        SlotGroup? slotGroup = cell.GetSlotGroup(map);
+        if (ChamberALiquidDef != null && (slotGroup == null || slotGroup.Settings.AllowedToAccept(ChamberALiquidDef)))
+        {
+            return ChamberALiquidDef;
+        }
+
+        if (IsDualTank && ChamberBLiquidDef != null && (slotGroup == null || slotGroup.Settings.AllowedToAccept(ChamberBLiquidDef)))
+        {
+            return ChamberBLiquidDef;
+        }
+
+        return null;
+    }
+
+    public bool TryExtractLiquid(ThingDef def, int count, out Thing? extracted)
+    {
+        extracted = null;
+        if (def == null || count <= 0)
+        {
+            return false;
+        }
+
+        if (TryExtractFromChamber(_chamberA, def, count, out extracted))
+        {
+            return true;
+        }
+
+        if (IsDualTank && TryExtractFromChamber(_chamberB, def, count, out extracted))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool TryExtractFromChamber(ThingOwner<Thing> chamber, ThingDef def, int count, out Thing? extracted)
+    {
+        extracted = null;
+        for (int i = chamber.Count - 1; i >= 0; i--)
+        {
+            Thing thing = chamber[i];
+            if (thing == null || thing.Destroyed || thing.def != def || thing.stackCount <= 0)
+            {
+                continue;
+            }
+
+            int toTake = Math.Min(count, thing.stackCount);
+            if (toTake == thing.stackCount)
+            {
+                chamber.Remove(thing);
+                extracted = thing;
+            }
+            else
+            {
+                extracted = thing.SplitOff(toTake);
+            }
+
+            return true;
+        }
+
+        return false;
+    }
 
     public ThingDef? ChamberALiquidDef => _chamberA.Count > 0 ? _chamberA[0].def : null;
 

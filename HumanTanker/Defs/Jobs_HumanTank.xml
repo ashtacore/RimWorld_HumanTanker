@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+  <JobDef>
+    <defName>HumanTanker_FillTank</defName>
+    <driverClass>HumanTanker.Jobs.JobDriver_FillTank</driverClass>
+    <reportString>filling liquid tank from TargetA.</reportString>
+    <allowOpportunisticPrefix>true</allowOpportunisticPrefix>
+  </JobDef>
+
+  <JobDef>
+    <defName>HumanTanker_DispenseTank</defName>
+    <driverClass>HumanTanker.Jobs.JobDriver_DispenseTank</driverClass>
+    <reportString>dispensing liquid from tank.</reportString>
+    <allowOpportunisticPrefix>true</allowOpportunisticPrefix>
+  </JobDef>
+
+  <JobDef>
+    <defName>HumanTanker_RefuelFromTank</defName>
+    <driverClass>HumanTanker.Jobs.JobDriver_RefuelFromTank</driverClass>
+    <reportString>refueling TargetA from tank.</reportString>
+    <allowOpportunisticPrefix>true</allowOpportunisticPrefix>
+  </JobDef>
+
+  <WorkTypeDef>
+    <defName>HumanTanker_TankFill</defName>
+    <labelShort>Tank fill</labelShort>
+    <pawnLabel>Tank filler</pawnLabel>
+    <gerundLabel>filling tank</gerundLabel>
+    <description>Fill internal liquid tanks from available fluid sources.</description>
+    <verb>Fill tank</verb>
+    <naturalPriority>315</naturalPriority>
+    <visible>false</visible>
+    <workTags>
+      <li>ManualDumb</li>
+      <li>Hauling</li>
+      <li>AllWork</li>
+    </workTags>
+  </WorkTypeDef>
+
+  <WorkTypeDef>
+    <defName>HumanTanker_TankDispense</defName>
+    <labelShort>Tank dispense</labelShort>
+    <pawnLabel>Tank dispenser</pawnLabel>
+    <gerundLabel>dispensing tank</gerundLabel>
+    <description>Dispense liquids from internal tanks into higher-priority storage.</description>
+    <verb>Dispense tank</verb>
+    <naturalPriority>318</naturalPriority>
+    <visible>false</visible>
+    <workTags>
+      <li>ManualDumb</li>
+      <li>Hauling</li>
+      <li>AllWork</li>
+    </workTags>
+  </WorkTypeDef>
+
+  <WorkGiverDef>
+    <defName>HumanTanker_WorkGiver_DispenseTank</defName>
+    <label>dispense liquids from tank</label>
+    <giverClass>HumanTanker.Jobs.WorkGiver_DispenseTank</giverClass>
+    <workType>Hauling</workType>
+    <verb>dispense</verb>
+    <gerund>dispensing</gerund>
+    <priorityInType>22</priorityInType>
+    <requiredCapacities>
+      <li>Manipulation</li>
+    </requiredCapacities>
+  </WorkGiverDef>
+
+  <WorkGiverDef>
+    <defName>HumanTanker_WorkGiver_FillTank</defName>
+    <label>fill liquid tank</label>
+    <giverClass>HumanTanker.Jobs.WorkGiver_FillTank</giverClass>
+    <workType>Hauling</workType>
+    <verb>fill tank</verb>
+    <gerund>filling tank</gerund>
+    <priorityInType>18</priorityInType>
+    <requiredCapacities>
+      <li>Manipulation</li>
+    </requiredCapacities>
+  </WorkGiverDef>
+</Defs>
