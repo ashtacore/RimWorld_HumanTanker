@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
-using HarmonyLib;
 using HumanTanker.Core;
 using HumanTanker.Implants;
 using HumanTanker.Integrations;
@@ -20,15 +19,27 @@ namespace HumanTanker.Rendering;
 public sealed class MapComponent_TankHoseRenderer : MapComponent
 {
     private static readonly Dictionary<HoseColor, Material> MaterialCache = new();
-    private static readonly Func<JobDriver, Toil?>? CurToilGetter = CreateCurToilGetter();
+    private static readonly Func<JobDriver, Toil?>? CurToilGetter = CreatePropertyGetter<JobDriver, Toil?>("CurToil");
+    private static readonly Func<CompHasGatherableBodyResource, ThingDef?>? ResourceDefGetter =
+        CreatePropertyGetter<CompHasGatherableBodyResource, ThingDef?>("ResourceDef");
     private readonly List<PipeNetHandle> _pipeScratch = new(2);
 
-    private static Func<JobDriver, Toil?>? CreateCurToilGetter()
+    private static Func<TInstance, TResult>? CreatePropertyGetter<TInstance, TResult>(string propertyName)
     {
-        MethodInfo? getter = AccessTools.PropertyGetter(typeof(JobDriver), "CurToil");
-        return getter != null
-            ? (Func<JobDriver, Toil?>)Delegate.CreateDelegate(typeof(Func<JobDriver, Toil?>), getter)
-            : null;
+        try
+        {
+            MethodInfo? getter = typeof(TInstance)
+                .GetProperty(propertyName, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
+                ?.GetGetMethod(nonPublic: true);
+            return getter != null
+                ? (Func<TInstance, TResult>)Delegate.CreateDelegate(typeof(Func<TInstance, TResult>), getter)
+                : null;
+        }
+        catch (Exception ex)
+        {
+            Log.Warning($"[HumanTanker] Failed to bind {typeof(TInstance).Name}.{propertyName} getter: {ex.Message}");
+            return null;
+        }
     }
 
     public MapComponent_TankHoseRenderer(Map map) : base(map)
@@ -71,12 +82,16 @@ public sealed class MapComponent_TankHoseRenderer : MapComponent
             }
 
             // Exclude Equal Milking self/machine milking and non-capturing milk states
+            ThingDef? milkDef = null;
             if (isMilkJob)
             {
-                if (pawnTank == null
-                    || targetA.Thing == pawn
-                    || pawn.CurJob.targetB.HasThing
-                    || pawnTank.RemainingEffectiveCapacityLiters < TankMath.MinUnitLiters)
+                if (pawnTank == null || targetA.Thing == pawn || pawn.CurJob.targetB.HasThing)
+                {
+                    continue;
+                }
+
+                milkDef = ResolveMilkDef(targetA.Thing);
+                if (milkDef == null || pawnTank.EstimateCanAddCount(milkDef, 1) <= 0)
                 {
                     continue;
                 }
@@ -102,7 +117,7 @@ public sealed class MapComponent_TankHoseRenderer : MapComponent
                 continue;
             }
 
-            string? liquidDefName = ResolveActiveLiquidDefName(pawnTank, pawn.CurJob, targetA, isDrawFromVat, isMilkJob);
+            string? liquidDefName = ResolveActiveLiquidDefName(pawnTank, pawn.CurJob, targetA, isDrawFromVat, isMilkJob, milkDef);
             HoseColor color = HoseVisualModel.GetLiquidColor(liquidDefName);
             DrawCurvedHose(startPos, endPos, color);
         }
@@ -126,12 +141,33 @@ public sealed class MapComponent_TankHoseRenderer : MapComponent
             && (name.StartsWith("Wait", StringComparison.Ordinal) || name.StartsWith("Apply", StringComparison.Ordinal));
     }
 
+    private static ThingDef? ResolveMilkDef(Thing? targetThing)
+    {
+        CompMilkable? milkable = targetThing?.TryGetComp<CompMilkable>();
+        if (milkable != null)
+        {
+            ThingDef? resourceDef = ResourceDefGetter != null ? ResourceDefGetter(milkable) : null;
+            if (resourceDef != null)
+            {
+                return resourceDef;
+            }
+
+            if (milkable.Props?.milkDef != null)
+            {
+                return milkable.Props.milkDef;
+            }
+        }
+
+        return DefDatabase<ThingDef>.GetNamedSilentFail("Milk");
+    }
+
     private string? ResolveActiveLiquidDefName(
         Hediff_HumanTank? pawnTank,
         Job job,
         LocalTargetInfo targetA,
         bool isDrawFromVat,
-        bool isMilkJob)
+        bool isMilkJob,
+        ThingDef? milkDef)
     {
         if (job.thingDefToCarry != null)
         {
@@ -146,7 +182,7 @@ public sealed class MapComponent_TankHoseRenderer : MapComponent
 
         if (isMilkJob)
         {
-            return "Milk";
+            return milkDef?.defName ?? "Milk";
         }
 
         if (targetA.HasThing && targetA.Thing != null)
