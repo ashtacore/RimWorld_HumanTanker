@@ -7,6 +7,7 @@ namespace HumanTanker.Mod;
 public sealed class HumanTankerMod : Verse.Mod
 {
     private Vector2 _scrollPosition = Vector2.zero;
+    private float _viewHeight = 1150f;
 
     public static HumanTankerSettings? SettingsInstance { get; private set; }
 
@@ -24,14 +25,16 @@ public sealed class HumanTankerMod : Verse.Mod
     public override void DoSettingsWindowContents(Rect inRect)
     {
         TankSettingsModel model = Settings;
-        const float viewHeight = 760f;
-        Rect viewRect = new(0f, 0f, inRect.width - 20f, viewHeight);
+        float contentHeight = Mathf.Max(_viewHeight, inRect.height);
+        Rect viewRect = new(0f, 0f, inRect.width - 20f, contentHeight);
 
         Widgets.BeginScrollView(inRect, ref _scrollPosition, viewRect);
         try
         {
-            Listing_Standard list = new();
+            Listing_Standard list = new() { maxOneColumn = true };
             list.Begin(viewRect);
+            try
+            {
 
             list.Label($"Base Tank Capacity: {model.BaseCapacityLiters:F1} L");
             model.BaseCapacityLiters = list.Slider(model.BaseCapacityLiters, 2f, 50f);
@@ -110,7 +113,12 @@ public sealed class HumanTankerMod : Verse.Mod
                 model.ResetToDefaults();
             }
 
-            list.End();
+            _viewHeight = list.CurHeight + 24f;
+            }
+            finally
+            {
+                list.End();
+            }
         }
         finally
         {

@@ -6,6 +6,6 @@
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../Source/Core/*.cs" LinkBase="Core" />
+    <Compile Include="../Source/Core/**/*.cs" LinkBase="Core" />
   </ItemGroup>
 </Project>

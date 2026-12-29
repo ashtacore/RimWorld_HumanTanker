@@ -11,6 +11,8 @@ public sealed class HumanTankerSettings : ModSettings
     {
         base.ExposeData();
 
+        Model.ClampAll();
+
         float baseCapacity = Model.BaseCapacityLiters;
         float dualMult = Model.DualTankCapacityMultiplier;
         float compMult = Model.CompressionValveMultiplier;
