@@ -18,27 +18,53 @@ public static class PipeNetTransferRules
     public const int DefaultMinTransferUnits = 2;
     public const int DefaultPipeNetImplicitPriority = 2; // Equivalent to StoragePriority.Normal
 
+    private static readonly string[] KnownAccessBuildingDefNames =
+    [
+        "VNPE_NutrientPasteDripper",
+        "VNPE_NutrientPasteTap",
+        "VNPE_NutrientPasteVat",
+        "VNPE_NutrientPasteFeeder",
+        "EM_MilkContainer",
+        "EM_MilkTap",
+        "EM_HumanMilkTap"
+    ];
+
     public static bool IsExcludedPumpBackBuilding(string? buildingDefName)
     {
         return string.Equals(buildingDefName, "VNPE_NutrientPasteFeeder", StringComparison.OrdinalIgnoreCase);
     }
 
-    public static bool IsValidPipeAccessBuilding(string? buildingDefName)
+    public static bool IsValidPipeAccessBuilding(string? buildingDefName, bool hasResourceStorageComp = false)
     {
         if (string.IsNullOrWhiteSpace(buildingDefName))
         {
             return false;
         }
 
-        // Exclude bare pipes, valves, and grinders as manual pawn transfer points
-        if (buildingDefName.IndexOf("Pipe", StringComparison.OrdinalIgnoreCase) >= 0
+        // Explicitly reject non-transfer buildings that VENP/VEF may patch with CompResource
+        if (string.Equals(buildingDefName, "GrowthVat", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(buildingDefName, "BiosculpterPod", StringComparison.OrdinalIgnoreCase)
+            || buildingDefName.IndexOf("Pipe", StringComparison.OrdinalIgnoreCase) >= 0
             || buildingDefName.IndexOf("Valve", StringComparison.OrdinalIgnoreCase) >= 0
             || buildingDefName.IndexOf("Grinder", StringComparison.OrdinalIgnoreCase) >= 0)
         {
             return false;
         }
 
-        return true;
+        if (hasResourceStorageComp)
+        {
+            return true;
+        }
+
+        for (int i = 0; i < KnownAccessBuildingDefNames.Length; i++)
+        {
+            if (string.Equals(KnownAccessBuildingDefNames[i], buildingDefName, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public static PipeTransferDecision PlanTransfer(
@@ -48,11 +74,11 @@ public static class PipeNetTransferRules
         bool tankHasRefrigeration,
         bool? tankAllowPullOverride,
         bool hasHigherPriorityImmediateDestination,
-        int tankStoredUnitsOfNetFluid,
+        int tankExtractableUnitsForNet,
         int tankCanAddUnitsOfNetFluid,
         float netLiveStored,
         float netAvailableCapacity,
-        int tankPriority,
+        int tankFillPriority,
         int netImplicitPriority = DefaultPipeNetImplicitPriority,
         int minTransferUnits = DefaultMinTransferUnits)
     {
@@ -65,17 +91,16 @@ public static class PipeNetTransferRules
         int netFreeUnits = float.IsFinite(netAvailableCapacity) ? (int)MathF.Floor(MathF.Max(0f, netAvailableCapacity)) : 0;
         int netStoredUnits = float.IsFinite(netLiveStored) ? (int)MathF.Floor(MathF.Max(0f, netLiveStored)) : 0;
 
-        // 1. Pump from tank back into PipeNet when net wants fluid and target is not an auto-ejecting Feeder
+        // 1. Pump from lower-priority/disallowed chamber(s) back into PipeNet (excluding auto-ejecting Feeder)
         if (!isExcludedPumpBackTarget
-            && tankStoredUnitsOfNetFluid >= minUnits
-            && netFreeUnits >= minUnits
-            && netImplicitPriority > tankPriority)
+            && tankExtractableUnitsForNet >= minUnits
+            && netFreeUnits >= minUnits)
         {
-            int units = Math.Min(tankStoredUnitsOfNetFluid, netFreeUnits);
+            int units = Math.Min(tankExtractableUnitsForNet, netFreeUnits);
             return new PipeTransferDecision(PipeTransferDirection.PumpIntoNet, units);
         }
 
-        // 2. Fill tank from PipeNet (respecting anti-spoilage guard for refrigerated/powered PipeNets)
+        // 2. Fill tank from PipeNet (respecting anti-spoilage guard & independent fill priority)
         if (tankCanAddUnitsOfNetFluid >= minUnits && netStoredUnits >= minUnits)
         {
             bool pullAllowed = !isRefrigeratedNet
@@ -84,7 +109,7 @@ public static class PipeNetTransferRules
                     tankAllowPullOverride,
                     hasHigherPriorityImmediateDestination);
 
-            if (pullAllowed && (tankPriority > netImplicitPriority || hasHigherPriorityImmediateDestination))
+            if (pullAllowed && (tankFillPriority > netImplicitPriority || hasHigherPriorityImmediateDestination))
             {
                 int units = Math.Min(tankCanAddUnitsOfNetFluid, netStoredUnits);
                 return new PipeTransferDecision(PipeTransferDirection.FillFromNet, units);

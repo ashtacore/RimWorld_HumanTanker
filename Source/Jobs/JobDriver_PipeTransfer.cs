@@ -34,6 +34,28 @@ public static class PipeTransferCooldownRegistry
             Tracker.Clear();
         }
     }
+
+    internal static bool IsBuildingOperational(Thing? target)
+    {
+        if (target == null || target.Destroyed || !target.Spawned)
+        {
+            return false;
+        }
+
+        CompPowerTrader? power = target.TryGetComp<CompPowerTrader>();
+        if (power != null && !power.PowerOn)
+        {
+            return false;
+        }
+
+        CompFlickable? flick = target.TryGetComp<CompFlickable>();
+        if (flick != null && !flick.SwitchIsOn)
+        {
+            return false;
+        }
+
+        return true;
+    }
 }
 
 public sealed class JobDriver_FillFromPipeNet : JobDriver
@@ -46,7 +68,7 @@ public sealed class JobDriver_FillFromPipeNet : JobDriver
     protected override IEnumerable<Toil> MakeNewToils()
     {
         this.FailOnDespawnedNullOrForbidden(TargetIndex.A);
-        this.FailOn(() => TankUtility.TryGetTank(pawn) == null);
+        this.FailOn(() => TankUtility.TryGetTank(pawn) == null || !PipeTransferCooldownRegistry.IsBuildingOperational(TargetA.Thing));
 
         PathEndMode endMode = TargetA.Thing?.def.hasInteractionCell == true ? PathEndMode.InteractionCell : PathEndMode.Touch;
         yield return Toils_Goto.GotoThing(TargetIndex.A, endMode);
@@ -86,7 +108,10 @@ public sealed class JobDriver_FillFromPipeNet : JobDriver
         applyFill.initAction = () =>
         {
             Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
-            if (tank == null || !PipeSystemBridge.TryGetPipeNet(TargetA.Thing, out PipeNetHandle handle) || !handle.IsValid)
+            if (tank == null
+                || !PipeTransferCooldownRegistry.IsBuildingOperational(TargetA.Thing)
+                || !PipeSystemBridge.TryGetPipeNet(TargetA.Thing, out PipeNetHandle handle)
+                || !handle.IsValid)
             {
                 return;
             }
@@ -96,16 +121,19 @@ public sealed class JobDriver_FillFromPipeNet : JobDriver
             int requested = Math.Min(canAdd, available);
             if (requested <= 0)
             {
+                PipeTransferCooldownRegistry.RecordTransfer(pawn, handle.NetKey);
                 return;
             }
 
             float drawn = handle.TryDrawFromNet(requested);
-            int drawnUnits = (int)MathF.Floor(drawn + 0.001f);
-            if (drawnUnits <= 0)
+            int drawnUnits = (int)MathF.Floor(drawn + 0.0001f);
+            float fractionalRemainder = drawn - drawnUnits;
+            if (fractionalRemainder > 0.0001f)
             {
-                return;
+                handle.TryAddToNet(fractionalRemainder);
             }
 
+            int unabsorbedTotal = 0;
             int remaining = drawnUnits;
             while (remaining > 0)
             {
@@ -113,32 +141,35 @@ public sealed class JobDriver_FillFromPipeNet : JobDriver
                 Thing item = ThingMaker.MakeThing(handle.LiquidDef);
                 item.stackCount = stackSize;
                 int added = tank.TryAddLiquid(item);
-                if (added < stackSize && !item.Destroyed && item.stackCount > 0 && item.holdingOwner == null)
+                if (added < stackSize)
                 {
-                    int leftover = item.stackCount;
-                    float returned = handle.TryAddToNet(leftover);
-                    int returnedUnits = (int)MathF.Floor(returned + 0.001f);
-                    if (returnedUnits >= leftover)
+                    if (!item.Destroyed && item.holdingOwner == null)
                     {
+                        unabsorbedTotal += item.stackCount;
                         item.Destroy();
                     }
-                    else
-                    {
-                        item.stackCount -= returnedUnits;
-                        if (pawn.Map != null)
-                        {
-                            GenPlace.TryPlaceThing(item, pawn.Position, pawn.Map, ThingPlaceMode.Near);
-                        }
-                        else
-                        {
-                            item.Destroy();
-                        }
-                    }
 
+                    // Also account for any remaining units drawn from the net that were not yet spawned
+                    unabsorbedTotal += remaining - stackSize;
                     break;
                 }
 
                 remaining -= stackSize;
+            }
+
+            if (unabsorbedTotal > 0)
+            {
+                float returned = handle.TryAddToNet(unabsorbedTotal);
+                int returnedUnits = (int)MathF.Floor(returned + 0.0001f);
+                int stillLeft = Math.Max(0, unabsorbedTotal - returnedUnits);
+                while (stillLeft > 0 && pawn.Map != null)
+                {
+                    int dropBatch = Math.Min(stillLeft, handle.LiquidDef.stackLimit);
+                    Thing drop = ThingMaker.MakeThing(handle.LiquidDef);
+                    drop.stackCount = dropBatch;
+                    GenPlace.TryPlaceThing(drop, pawn.Position, pawn.Map, ThingPlaceMode.Near);
+                    stillLeft -= dropBatch;
+                }
             }
 
             PipeTransferCooldownRegistry.RecordTransfer(pawn, handle.NetKey);
@@ -159,7 +190,7 @@ public sealed class JobDriver_PumpToPipeNet : JobDriver
     protected override IEnumerable<Toil> MakeNewToils()
     {
         this.FailOnDespawnedNullOrForbidden(TargetIndex.A);
-        this.FailOn(() => TankUtility.TryGetTank(pawn) == null);
+        this.FailOn(() => TankUtility.TryGetTank(pawn) == null || !PipeTransferCooldownRegistry.IsBuildingOperational(TargetA.Thing));
 
         PathEndMode endMode = TargetA.Thing?.def.hasInteractionCell == true ? PathEndMode.InteractionCell : PathEndMode.Touch;
         yield return Toils_Goto.GotoThing(TargetIndex.A, endMode);
@@ -206,6 +237,7 @@ public sealed class JobDriver_PumpToPipeNet : JobDriver
             Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
             if (tank == null
                 || TargetA.Thing == null
+                || !PipeTransferCooldownRegistry.IsBuildingOperational(TargetA.Thing)
                 || PipeNetTransferRules.IsExcludedPumpBackBuilding(TargetA.Thing.def.defName)
                 || !PipeSystemBridge.TryGetPipeNet(TargetA.Thing, out PipeNetHandle handle)
                 || !handle.IsValid)
@@ -219,28 +251,66 @@ public sealed class JobDriver_PumpToPipeNet : JobDriver
             int toPump = Math.Min(job.count > 0 ? Math.Min(job.count, stored) : stored, netFree);
             if (toPump <= 0)
             {
+                PipeTransferCooldownRegistry.RecordTransfer(pawn, handle.NetKey);
                 return;
             }
 
-            float acceptedFloat = handle.TryAddToNet(toPump);
-            int accepted = (int)MathF.Floor(acceptedFloat + 0.001f);
-            int remainingToRemove = accepted;
-            while (remainingToRemove > 0)
+            // Extract first so PipeNet never receives liquid without matching tank removal
+            List<Thing> extractedStacks = new();
+            int totalExtracted = 0;
+            int remaining = toPump;
+            while (remaining > 0)
             {
-                if (!tank.TryExtractLiquidForDestinationPriority(handle.LiquidDef, remainingToRemove, netPriority, out Thing? extracted) || extracted == null)
+                if (!tank.TryExtractLiquidForDestinationPriority(handle.LiquidDef, remaining, netPriority, out Thing? extracted) || extracted == null)
                 {
                     break;
                 }
 
-                int taken = extracted.stackCount;
-                extracted.Destroy();
-                remainingToRemove -= taken;
+                extractedStacks.Add(extracted);
+                totalExtracted += extracted.stackCount;
+                remaining -= extracted.stackCount;
             }
 
-            if (accepted > 0)
+            if (totalExtracted <= 0)
             {
                 PipeTransferCooldownRegistry.RecordTransfer(pawn, handle.NetKey);
+                return;
             }
+
+            float acceptedFloat = handle.TryAddToNet(totalExtracted);
+            int acceptedUnits = Math.Min(totalExtracted, (int)MathF.Floor(acceptedFloat + 0.0001f));
+            float fractionalExcess = acceptedFloat - acceptedUnits;
+            if (fractionalExcess > 0.0001f)
+            {
+                handle.TryDrawFromNet(fractionalExcess);
+            }
+
+            int toConsume = acceptedUnits;
+            for (int i = 0; i < extractedStacks.Count; i++)
+            {
+                Thing stack = extractedStacks[i];
+                if (toConsume >= stack.stackCount)
+                {
+                    toConsume -= stack.stackCount;
+                    stack.Destroy();
+                }
+                else
+                {
+                    if (toConsume > 0)
+                    {
+                        stack.stackCount -= toConsume;
+                        toConsume = 0;
+                    }
+
+                    tank.TryAddLiquid(stack);
+                    if (!stack.Destroyed && stack.stackCount > 0 && stack.holdingOwner == null && pawn.Map != null)
+                    {
+                        GenPlace.TryPlaceThing(stack, pawn.Position, pawn.Map, ThingPlaceMode.Near);
+                    }
+                }
+            }
+
+            PipeTransferCooldownRegistry.RecordTransfer(pawn, handle.NetKey);
         };
 
         yield return waitPump;

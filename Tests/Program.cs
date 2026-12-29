@@ -536,38 +536,62 @@ internal static class Program
         AssertEqual(true, PipeNetTransferRules.IsExcludedPumpBackBuilding("VNPE_NutrientPasteFeeder"), "Excludes VENP Feeder");
         AssertEqual(false, PipeNetTransferRules.IsExcludedPumpBackBuilding("VNPE_NutrientPasteDripper"), "Allows VENP Dripper");
 
+        AssertEqual(true, PipeNetTransferRules.IsValidPipeAccessBuilding("VNPE_NutrientPasteDripper"), "Dripper is valid access");
+        AssertEqual(true, PipeNetTransferRules.IsValidPipeAccessBuilding("VNPE_NutrientPasteTap"), "Tap is valid access");
+        AssertEqual(true, PipeNetTransferRules.IsValidPipeAccessBuilding("VNPE_NutrientPasteVat", hasResourceStorageComp: true), "Vat is valid access");
+        AssertEqual(false, PipeNetTransferRules.IsValidPipeAccessBuilding("GrowthVat"), "Excludes Biotech GrowthVat");
+        AssertEqual(false, PipeNetTransferRules.IsValidPipeAccessBuilding("BiosculpterPod"), "Excludes Ideology BiosculpterPod");
+        AssertEqual(false, PipeNetTransferRules.IsValidPipeAccessBuilding("VNPE_NutrientPastePipe"), "Excludes bare pipe");
+        AssertEqual(false, PipeNetTransferRules.IsValidPipeAccessBuilding("VNPE_NutrientPasteGrinder"), "Excludes Grinder");
+
         // Unrefrigerated tank blocked from passively pulling from refrigerated VENP net (prevents Grinder spoilage)
         PipeTransferDecision blockedUnfridge = PipeNetTransferRules.PlanTransfer(
             isCoolingDown: false, isExcludedPumpBackTarget: false, isRefrigeratedNet: true,
             tankHasRefrigeration: false, tankAllowPullOverride: null, hasHigherPriorityImmediateDestination: false,
-            tankStoredUnitsOfNetFluid: 0, tankCanAddUnitsOfNetFluid: 20,
-            netLiveStored: 50f, netAvailableCapacity: 25f, tankPriority: 4);
+            tankExtractableUnitsForNet: 0, tankCanAddUnitsOfNetFluid: 20,
+            netLiveStored: 50f, netAvailableCapacity: 25f, tankFillPriority: 4);
         AssertEqual(PipeTransferDirection.None, blockedUnfridge.Direction, "Unrefrigerated tank cannot passively pull from refrigerated VENP net");
 
-        // Refrigerated tank allowed to pull when tank priority > net implicit priority (2)
+        // Refrigerated tank allowed to pull when tank fill priority > net implicit priority (2)
         PipeTransferDecision allowedFridge = PipeNetTransferRules.PlanTransfer(
             isCoolingDown: false, isExcludedPumpBackTarget: false, isRefrigeratedNet: true,
             tankHasRefrigeration: true, tankAllowPullOverride: null, hasHigherPriorityImmediateDestination: false,
-            tankStoredUnitsOfNetFluid: 0, tankCanAddUnitsOfNetFluid: 20,
-            netLiveStored: 50f, netAvailableCapacity: 25f, tankPriority: 3);
+            tankExtractableUnitsForNet: 0, tankCanAddUnitsOfNetFluid: 20,
+            netLiveStored: 50f, netAvailableCapacity: 25f, tankFillPriority: 3);
         AssertEqual(PipeTransferDirection.FillFromNet, allowedFridge.Direction, "Refrigerated tank fills from net");
         AssertEqual(20, allowedFridge.UnitsToTransfer, "Transfers up to tank capacity");
+
+        // Dual Tank split-priority: 1 extractable unit in Chamber A (< minTransferUnits) does NOT block filling high-priority Chamber B
+        PipeTransferDecision dualSplitFill = PipeNetTransferRules.PlanTransfer(
+            isCoolingDown: false, isExcludedPumpBackTarget: false, isRefrigeratedNet: true,
+            tankHasRefrigeration: true, tankAllowPullOverride: null, hasHigherPriorityImmediateDestination: false,
+            tankExtractableUnitsForNet: 1, tankCanAddUnitsOfNetFluid: 15,
+            netLiveStored: 50f, netAvailableCapacity: 25f, tankFillPriority: 4);
+        AssertEqual(PipeTransferDirection.FillFromNet, dualSplitFill.Direction, "1 extractable unit in A does not block filling B");
 
         // Tank with lower priority pumps paste back into Dripper/Tap/Vat (but NOT into Feeder)
         PipeTransferDecision pumpDripper = PipeNetTransferRules.PlanTransfer(
             isCoolingDown: false, isExcludedPumpBackTarget: false, isRefrigeratedNet: true,
             tankHasRefrigeration: false, tankAllowPullOverride: null, hasHigherPriorityImmediateDestination: false,
-            tankStoredUnitsOfNetFluid: 15, tankCanAddUnitsOfNetFluid: 5,
-            netLiveStored: 10f, netAvailableCapacity: 40f, tankPriority: 1);
+            tankExtractableUnitsForNet: 15, tankCanAddUnitsOfNetFluid: 5,
+            netLiveStored: 10f, netAvailableCapacity: 40f, tankFillPriority: 1);
         AssertEqual(PipeTransferDirection.PumpIntoNet, pumpDripper.Direction, "Lower-priority tank pumps into Dripper");
         AssertEqual(15, pumpDripper.UnitsToTransfer, "Pumps all 15 stored units");
 
         PipeTransferDecision blockedFeeder = PipeNetTransferRules.PlanTransfer(
             isCoolingDown: false, isExcludedPumpBackTarget: true, isRefrigeratedNet: true,
             tankHasRefrigeration: false, tankAllowPullOverride: null, hasHigherPriorityImmediateDestination: false,
-            tankStoredUnitsOfNetFluid: 15, tankCanAddUnitsOfNetFluid: 5,
-            netLiveStored: 10f, netAvailableCapacity: 40f, tankPriority: 1);
+            tankExtractableUnitsForNet: 15, tankCanAddUnitsOfNetFluid: 5,
+            netLiveStored: 10f, netAvailableCapacity: 40f, tankFillPriority: 1);
         AssertEqual(PipeTransferDirection.None, blockedFeeder.Direction, "Blocks pump-back into VENP Feeder");
+
+        // Non-finite net values safely yield None
+        PipeTransferDecision nonFinite = PipeNetTransferRules.PlanTransfer(
+            isCoolingDown: false, isExcludedPumpBackTarget: false, isRefrigeratedNet: false,
+            tankHasRefrigeration: true, tankAllowPullOverride: null, hasHigherPriorityImmediateDestination: true,
+            tankExtractableUnitsForNet: 10, tankCanAddUnitsOfNetFluid: 10,
+            netLiveStored: float.NaN, netAvailableCapacity: float.PositiveInfinity, tankFillPriority: 4);
+        AssertEqual(PipeTransferDirection.None, nonFinite.Direction, "Non-finite net values do not trigger transfer");
 
         // Cooldown prevents fill/dispense thrashing
         PipeNetCooldownTracker cooldown = new(900);

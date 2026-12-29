@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using HumanTanker.Core;
 using HumanTanker.Implants;
 using HumanTanker.Integrations;
@@ -48,25 +47,18 @@ public sealed class WorkGiver_PipeTransfer : WorkGiver_Scanner
             return default;
         }
 
-        if (!PipeNetTransferRules.IsValidPipeAccessBuilding(t.def.defName))
+        if (!PipeSystemBridge.IsValidPipeAccessBuilding(t))
+        {
+            return default;
+        }
+
+        if (!PipeTransferCooldownRegistry.IsBuildingOperational(t))
         {
             return default;
         }
 
         Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
         if (tank == null)
-        {
-            return default;
-        }
-
-        CompPowerTrader? power = t.TryGetComp<CompPowerTrader>();
-        if (power != null && !power.PowerOn)
-        {
-            return default;
-        }
-
-        CompFlickable? flick = t.TryGetComp<CompFlickable>();
-        if (flick != null && !flick.SwitchIsOn)
         {
             return default;
         }
@@ -86,13 +78,9 @@ public sealed class WorkGiver_PipeTransfer : WorkGiver_Scanner
         bool excludedPumpBack = PipeNetTransferRules.IsExcludedPumpBackBuilding(t.def.defName);
         StoragePriority netPriority = (StoragePriority)PipeNetTransferRules.DefaultPipeNetImplicitPriority;
 
-        // Only count units stored in chambers whose priority is strictly below the PipeNet's implicit priority
         int extractableForNet = tank.CountExtractableForPriority(handle.LiquidDef, netPriority);
         int tankCanAdd = tank.EstimateCanAddCount(handle.LiquidDef, int.MaxValue);
         StoragePriority fillPriority = tank.GetEffectivePriorityForDef(handle.LiquidDef);
-        int effectivePriorityForDecision = extractableForNet > 0
-            ? (int)StoragePriority.Unstored
-            : (int)fillPriority;
 
         return PipeNetTransferRules.PlanTransfer(
             isCoolingDown: coolingDown,
@@ -101,10 +89,10 @@ public sealed class WorkGiver_PipeTransfer : WorkGiver_Scanner
             tankHasRefrigeration: tank.HasRefrigeration,
             tankAllowPullOverride: tank.AllowPullFromRefrigeratedNetOverride,
             hasHigherPriorityImmediateDestination: false,
-            tankStoredUnitsOfNetFluid: extractableForNet,
+            tankExtractableUnitsForNet: extractableForNet,
             tankCanAddUnitsOfNetFluid: tankCanAdd,
             netLiveStored: handle.GetCurrentStored(),
             netAvailableCapacity: handle.GetAvailableCapacity(),
-            tankPriority: effectivePriorityForDecision);
+            tankFillPriority: (int)fillPriority);
     }
 }
