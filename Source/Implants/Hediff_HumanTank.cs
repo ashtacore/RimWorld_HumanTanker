@@ -2,21 +2,25 @@ using System;
 using System.Collections.Generic;
 using HumanTanker.Core;
 using HumanTanker.Mod;
+using HumanTanker.Storage;
 using RimWorld;
 using Verse;
 
 namespace HumanTanker.Implants;
 
-public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder
+public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSettingsParent
 {
     private ThingOwner<Thing> _chamberA;
     private ThingOwner<Thing> _chamberB;
     private readonly ChamberChildHolder _chamberBHolder;
+    private StorageSettings _storeSettingsA;
+    private StorageSettings _storeSettingsB;
 
     private const int PeriodicCheckIntervalTicks = 250;
 
     private bool _chambersLinked;
     private float _capacityLimitFraction = 1f;
+    private bool _allowPullFromRefrigeratedNet;
     private bool _hasAutoFeed;
     private bool _hasRefrigeration;
     private bool _hasCompressionValve;
@@ -30,7 +34,57 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder
         _chamberA = new ThingOwner<Thing>(this);
         _chamberBHolder = new ChamberChildHolder(this);
         _chamberB = new ThingOwner<Thing>(_chamberBHolder);
+        _storeSettingsA = CreateDefaultStorageSettings();
+        _storeSettingsB = CreateDefaultStorageSettings();
     }
+
+    public bool StorageTabVisible => pawn != null && !pawn.Dead;
+
+    public StorageSettings GetStoreSettings() => _storeSettingsA;
+
+    public StorageSettings GetParentStoreSettings() => LiquidCatalog.ParentSettings;
+
+    public void Notify_SettingsChanged()
+    {
+    }
+
+    public StorageSettings GetStoreSettingsForChamber(int chamberIndex)
+    {
+        return IsDualTank && !ChambersLinked && chamberIndex == 1
+            ? _storeSettingsB
+            : _storeSettingsA;
+    }
+
+    public bool AllowPullFromRefrigeratedNet
+    {
+        get => _allowPullFromRefrigeratedNet;
+        set => _allowPullFromRefrigeratedNet = value;
+    }
+
+    public bool CanPullFromRefrigeratedPipeNet(bool isOnDemandForImmediateDispense)
+    {
+        return LiquidFilterRules.CanPullFromRefrigeratedPipeNet(
+            _hasRefrigeration,
+            _allowPullFromRefrigeratedNet,
+            isOnDemandForImmediateDispense);
+    }
+
+    public bool AllowsLiquid(ThingDef? def)
+    {
+        if (def == null || !LiquidCatalog.IsStorableLiquid(def))
+        {
+            return false;
+        }
+
+        if (_storeSettingsA.AllowedToAccept(def))
+        {
+            return true;
+        }
+
+        return IsDualTank && !ChambersLinked && _storeSettingsB.AllowedToAccept(def);
+    }
+
+    public StoragePriority Priority => _storeSettingsA.Priority;
 
     public bool IsDualTank => def == HumanTankerDefOf.HumanTanker_DualTank;
 
@@ -273,8 +327,11 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder
         base.ExposeData();
         Scribe_Deep.Look(ref _chamberA, "chamberA", this);
         Scribe_Deep.Look(ref _chamberB, "chamberB", _chamberBHolder);
+        Scribe_Deep.Look(ref _storeSettingsA, "storeSettingsA", this);
+        Scribe_Deep.Look(ref _storeSettingsB, "storeSettingsB", this);
         Scribe_Values.Look(ref _chambersLinked, "chambersLinked", false);
         Scribe_Values.Look(ref _capacityLimitFraction, "capacityLimitFraction", 1f);
+        Scribe_Values.Look(ref _allowPullFromRefrigeratedNet, "allowPullFromRefrigeratedNet", false);
         Scribe_Values.Look(ref _hasAutoFeed, "hasAutoFeed", false);
         Scribe_Values.Look(ref _hasRefrigeration, "hasRefrigeration", false);
         Scribe_Values.Look(ref _hasCompressionValve, "hasCompressionValve", false);
@@ -285,6 +342,8 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder
 
         _chamberA ??= new ThingOwner<Thing>(this);
         _chamberB ??= new ThingOwner<Thing>(_chamberBHolder);
+        _storeSettingsA ??= CreateDefaultStorageSettings();
+        _storeSettingsB ??= CreateDefaultStorageSettings();
         _capacityLimitFraction = Math.Clamp(float.IsFinite(_capacityLimitFraction) ? _capacityLimitFraction : 1f, 0f, 1f);
         _fermentationProgressA = float.IsFinite(_fermentationProgressA) ? Math.Clamp(_fermentationProgressA, 0f, 1f) : 0f;
         _fermentationProgressB = float.IsFinite(_fermentationProgressB) ? Math.Clamp(_fermentationProgressB, 0f, 1f) : 0f;
@@ -667,6 +726,13 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder
         }
 
         return absorbed;
+    }
+
+    private StorageSettings CreateDefaultStorageSettings()
+    {
+        StorageSettings settings = new(this);
+        settings.Priority = StoragePriority.Normal;
+        return settings;
     }
 
     private sealed class ChamberChildHolder : IThingHolder
