@@ -1,6 +1,7 @@
 using System;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
+using HumanTanker.Integrations;
 using HumanTanker.Mod;
 using Verse;
 
@@ -39,6 +40,7 @@ public static class HarmonyBootstrap
 
         Harmony harmony = new(HarmonyId);
         harmony.PatchAll(typeof(HarmonyBootstrap).Assembly);
+        EqualMilkingIntegration.ApplyIfLoaded(harmony);
         PatchesApplied = true;
         HumanTankerLog.Debug("Harmony 3 patches initialized.");
     }

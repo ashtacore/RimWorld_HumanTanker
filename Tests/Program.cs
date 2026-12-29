@@ -27,6 +27,7 @@ internal static class Program
         Run("TankerWorkPriorityRules respects player work priority, forced orders, and starvation grace", TestTankerWorkPriorityRules);
         Run("PrisonerTankWorkRules gates prisoner tanker jobs on safety, health, and breaking state", TestPrisonerTankWorkRules);
         Run("PipeNetTransferRules prevents VENP spoilage, excludes Feeder pump-back, and enforces cooldown hysteresis", TestPipeNetTransferRules);
+        Run("EqualMilkingRules gates hand vs machine milking and resolves multi-net EM containers", TestEqualMilkingRules);
 
         Console.WriteLine();
         Console.WriteLine($"HumanTanker.Tests: {_passed} passed, {_failed} failed.");
@@ -599,5 +600,27 @@ internal static class Program
         cooldown.RecordTransfer(1, 99, 1000);
         AssertEqual(true, cooldown.IsCoolingDown(1, 99, 1500), "Cooling down within 900 ticks");
         AssertEqual(false, cooldown.IsCoolingDown(1, 99, 1900), "Expires at 900 ticks");
+    }
+
+    private static void TestEqualMilkingRules()
+    {
+        AssertEqual(true, EqualMilkingRules.ShouldCaptureEqualMilkingYield(true, isMachineMilking: false, true, 5f), "Hand milking captures into tank");
+        AssertEqual(false, EqualMilkingRules.ShouldCaptureEqualMilkingYield(true, isMachineMilking: true, true, 5f), "Piped milking machine is not hijacked");
+        AssertEqual(false, EqualMilkingRules.ShouldCaptureEqualMilkingYield(true, isMachineMilking: false, false, 5f), "Disallowed milk not captured");
+        AssertEqual(false, EqualMilkingRules.ShouldCaptureEqualMilkingYield(true, isMachineMilking: false, true, 0f), "Full tank lets overflow drop");
+        AssertEqual(false, EqualMilkingRules.ShouldCaptureEqualMilkingYield(true, isMachineMilking: false, true, float.NaN), "Non-finite remaining capacity skipped");
+        AssertEqual(false, EqualMilkingRules.ShouldCaptureEqualMilkingYield(false, isMachineMilking: false, true, 5f), "Tankless milker skipped");
+
+        string[] emNets = ["Milk", "EM_HumanMilk"];
+        AssertEqual(0, EqualMilkingRules.SelectMatchingNetIndex("Milk", emNets), "Selects animal milk net");
+        AssertEqual(1, EqualMilkingRules.SelectMatchingNetIndex("EM_HumanMilk", emNets), "Selects human milk net on EM_MilkContainer");
+        AssertEqual(-1, EqualMilkingRules.SelectMatchingNetIndex("Chemfuel", emNets), "Rejects unmatched fluid");
+        AssertEqual(0, EqualMilkingRules.SelectMatchingNetIndex(null, emNets), "Defaults to first net when unspecified");
+        AssertEqual(-1, EqualMilkingRules.SelectMatchingNetIndex("Milk", Array.Empty<string>()), "Empty net list returns -1");
+
+        // Passive pass-through CompResource exclusion on EM taps while keeping bare-CompResource VENP taps/drippers
+        AssertEqual(true, EqualMilkingRules.ShouldIncludePipeComp(buildingHasAnyEndpointComp: true, compIsEndpointComp: true), "Includes active tap/storage endpoint comp");
+        AssertEqual(false, EqualMilkingRules.ShouldIncludePipeComp(buildingHasAnyEndpointComp: true, compIsEndpointComp: false), "Ignores passive pass-through comp on EM_MilkTap");
+        AssertEqual(true, EqualMilkingRules.ShouldIncludePipeComp(buildingHasAnyEndpointComp: false, compIsEndpointComp: false), "Allows bare CompResource on VENP Tap/Dripper");
     }
 }

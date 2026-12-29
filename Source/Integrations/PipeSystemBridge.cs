@@ -50,6 +50,7 @@ public static class PipeSystemBridge
     private static bool _available;
     private static Type? _compResourceType;
     private static Type? _compResourceStorageType;
+    private static Type? _compConvertToThingType;
     private static PropertyInfo? _compPipeNetProp;
     private static PropertyInfo? _compPropsProp;
     private static FieldInfo? _propsPipeNetField;
@@ -116,28 +117,32 @@ public static class PipeSystemBridge
 
     public static bool TryGetPipeNet(Thing? building, out PipeNetHandle handle)
     {
+        return TryGetPipeNetForLiquid(building, null, out handle);
+    }
+
+    public static bool TryGetPipeNetForLiquid(Thing? building, ThingDef? preferredLiquidDef, out PipeNetHandle handle)
+    {
         handle = default;
-        EnsureInitialized();
-        if (!_available || building is not ThingWithComps twc || twc.AllComps == null)
+        List<PipeNetHandle> nets = new(2);
+        if (!TryGetPipeNets(building, nets))
         {
             return false;
         }
 
-        for (int i = 0; i < twc.AllComps.Count; i++)
+        List<string> defNames = new(nets.Count);
+        for (int i = 0; i < nets.Count; i++)
         {
-            ThingComp comp = twc.AllComps[i];
-            if (comp == null || !_compResourceType!.IsInstanceOfType(comp))
-            {
-                continue;
-            }
-
-            if (TryBuildHandleFromComp(comp, out handle))
-            {
-                return true;
-            }
+            defNames.Add(nets[i].LiquidDef.defName);
         }
 
-        return false;
+        int idx = EqualMilkingRules.SelectMatchingNetIndex(preferredLiquidDef?.defName, defNames);
+        if (idx < 0 || idx >= nets.Count)
+        {
+            return false;
+        }
+
+        handle = nets[idx];
+        return true;
     }
 
     public static bool TryGetPipeNets(Thing? building, List<PipeNetHandle> results)
@@ -149,10 +154,26 @@ public static class PipeSystemBridge
             return false;
         }
 
+        bool buildingHasEndpoint = false;
+        for (int i = 0; i < twc.AllComps.Count; i++)
+        {
+            ThingComp comp = twc.AllComps[i];
+            if (comp != null && IsEndpointComp(comp))
+            {
+                buildingHasEndpoint = true;
+                break;
+            }
+        }
+
         for (int i = 0; i < twc.AllComps.Count; i++)
         {
             ThingComp comp = twc.AllComps[i];
             if (comp == null || !_compResourceType!.IsInstanceOfType(comp))
+            {
+                continue;
+            }
+
+            if (!EqualMilkingRules.ShouldIncludePipeComp(buildingHasEndpoint, IsEndpointComp(comp)))
             {
                 continue;
             }
@@ -164,6 +185,12 @@ public static class PipeSystemBridge
         }
 
         return results.Count > 0;
+    }
+
+    private static bool IsEndpointComp(ThingComp comp)
+    {
+        return (_compResourceStorageType != null && _compResourceStorageType.IsInstanceOfType(comp))
+            || (_compConvertToThingType != null && _compConvertToThingType.IsInstanceOfType(comp));
     }
 
     /// <summary>
@@ -320,6 +347,7 @@ public static class PipeSystemBridge
             _compResourceType = GenTypes.GetTypeInAnyAssembly("PipeSystem.CompResource");
             Type? pipeNetType = GenTypes.GetTypeInAnyAssembly("PipeSystem.PipeNet");
             _compResourceStorageType = GenTypes.GetTypeInAnyAssembly("PipeSystem.CompResourceStorage");
+            _compConvertToThingType = GenTypes.GetTypeInAnyAssembly("PipeSystem.CompConvertToThing");
             Type? compPropsType = GenTypes.GetTypeInAnyAssembly("PipeSystem.CompProperties_Resource");
 
             if (_compResourceType == null || pipeNetType == null || _compResourceStorageType == null || compPropsType == null)
