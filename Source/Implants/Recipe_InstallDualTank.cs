@@ -56,7 +56,9 @@ public abstract class Recipe_InstallDualTank : Recipe_InstallArtificialBodyPart
             return;
         }
 
-        bool isViolation = billDoer != null && IsViolationOnPawn(pawn, part, billDoer.Faction);
+        bool isViolation = billDoer != null
+            && (IsViolationOnPawn(pawn, part, billDoer.Faction)
+                || (decision.WillHarvestNaturalKidney && IsViolationOnPawn(pawn, targetKidney, billDoer.Faction)));
         if (billDoer != null && CheckSurgeryFail(billDoer, pawn, ingredients, part, bill))
         {
             return;
@@ -65,6 +67,16 @@ public abstract class Recipe_InstallDualTank : Recipe_InstallArtificialBodyPart
         if (billDoer != null)
         {
             TaleRecorder.RecordTale(TaleDefOf.DidSurgery, billDoer, pawn);
+            if (pawn.health?.hediffSet != null)
+            {
+                foreach (Hediff existing in pawn.health.hediffSet.hediffs)
+                {
+                    if (existing.Part == part)
+                    {
+                        existing.Notify_SurgicallyReplaced(billDoer);
+                    }
+                }
+            }
         }
 
         // Preserve any prior stomach implant/organ via vanilla clean-spawn helper
@@ -81,10 +93,20 @@ public abstract class Recipe_InstallDualTank : Recipe_InstallArtificialBodyPart
                 MedicalRecipesUtility.SpawnNaturalPartIfClean(pawn, targetKidney, pawn.PositionHeld, pawn.MapHeld);
                 MedicalRecipesUtility.SpawnThingsFromHediffs(pawn, targetKidney, pawn.PositionHeld, pawn.MapHeld);
             }
+
+            if (billDoer != null)
+            {
+                ThoughtUtility.GiveThoughtsForPawnOrganHarvested(pawn, billDoer);
+            }
         }
-        else if (pawn.health.hediffSet.PartIsMissing(targetKidney))
+        else if (pawn.health?.hediffSet?.PartIsMissing(targetKidney) == true)
         {
             pawn.health.RestorePart(targetKidney);
+        }
+
+        if (pawn.health == null)
+        {
+            return;
         }
 
         Hediff tankHediff = pawn.health.AddHediff(recipe.addsHediff, part);
@@ -94,6 +116,11 @@ public abstract class Recipe_InstallDualTank : Recipe_InstallArtificialBodyPart
         }
 
         pawn.health.AddHediff(HumanTankerDefOf.HumanTanker_DualTankKidneyCavity, targetKidney);
+
+        if (billDoer != null)
+        {
+            Find.HistoryEventsManager.RecordEvent(new HistoryEvent(HistoryEventDefOf.InstalledProsthetic, billDoer.Named(HistoryEventArgsNames.Doer)));
+        }
 
         if (isViolation && billDoer != null)
         {

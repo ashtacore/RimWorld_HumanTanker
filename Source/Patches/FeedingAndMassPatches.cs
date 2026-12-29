@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using HarmonyLib;
 using HumanTanker.Core;
 using HumanTanker.Implants;
@@ -32,19 +33,48 @@ public static class Patch_Thing_Ingested_FeedingEfficiency
 [HarmonyPatch(typeof(MassUtility), nameof(MassUtility.GearAndInventoryMass), typeof(Pawn))]
 public static class Patch_MassUtility_GearAndInventoryMass
 {
-    public static void Postfix(Pawn p, ref float __result, bool __runOriginal)
+    public static void Postfix(Pawn pawn, ref float __result, bool __runOriginal)
     {
-        if (!__runOriginal || p == null)
+        if (!__runOriginal || pawn == null)
         {
             return;
         }
 
-        Hediff_HumanTank? tank = TankUtility.TryGetTank(p);
+        Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
         if (tank == null || tank.StoredLiters <= 0f)
         {
             return;
         }
 
         __result += TankMath.ComputeCaravanMassContribution(HumanTankerMod.Settings, tank.StoredLiters);
+    }
+}
+
+[HarmonyPatch]
+public static class Patch_ProtectDualTankKidneyCavity
+{
+    [HarmonyPostfix]
+    [HarmonyPatch(typeof(Recipe_RemoveBodyPart), nameof(Recipe_RemoveBodyPart.GetPartsToApplyOn), typeof(Pawn), typeof(RecipeDef))]
+    [HarmonyPatch(typeof(Recipe_InstallArtificialBodyPart), nameof(Recipe_InstallArtificialBodyPart.GetPartsToApplyOn), typeof(Pawn), typeof(RecipeDef))]
+    [HarmonyPatch(typeof(Recipe_InstallNaturalBodyPart), nameof(Recipe_InstallNaturalBodyPart.GetPartsToApplyOn), typeof(Pawn), typeof(RecipeDef))]
+    public static IEnumerable<BodyPartRecord> Postfix(IEnumerable<BodyPartRecord> __result, Pawn pawn)
+    {
+        if (pawn?.health?.hediffSet == null)
+        {
+            foreach (BodyPartRecord part in __result)
+            {
+                yield return part;
+            }
+
+            yield break;
+        }
+
+        foreach (BodyPartRecord part in __result)
+        {
+            if (!pawn.health.hediffSet.HasHediff(HumanTankerDefOf.HumanTanker_DualTankKidneyCavity, part))
+            {
+                yield return part;
+            }
+        }
     }
 }

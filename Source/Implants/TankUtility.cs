@@ -59,7 +59,7 @@ public static class TankUtility
                 fallbackSecond = part;
             }
 
-            string label = (part.customLabel ?? part.Label ?? string.Empty).ToLowerInvariant();
+            string label = (part.untranslatedCustomLabel ?? part.customLabel ?? part.Label ?? string.Empty).ToLowerInvariant();
             if (label.Contains(expectedToken))
             {
                 return part;

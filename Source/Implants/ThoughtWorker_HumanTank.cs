@@ -14,6 +14,12 @@ public sealed class ThoughtWorker_HumanTank : ThoughtWorker
         }
 
         bool likesBodyMods = p.story?.traits?.HasTrait(TraitDefOf.Transhumanist) == true;
+        if (!likesBodyMods && ModsConfig.IdeologyActive && p.Ideo != null)
+        {
+            MemeDef? transhumanistMeme = DefDatabase<MemeDef>.GetNamedSilentFail("Transhumanist");
+            likesBodyMods = transhumanistMeme != null && p.Ideo.HasMeme(transhumanistMeme);
+        }
+
         return ThoughtState.ActiveAtStage(likesBodyMods ? 1 : 0);
     }
 }

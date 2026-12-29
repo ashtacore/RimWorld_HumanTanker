@@ -11,6 +11,7 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder
 {
     private ThingOwner<Thing> _chamberA;
     private ThingOwner<Thing> _chamberB;
+    private readonly ChamberChildHolder _chamberBHolder;
 
     private bool _chambersLinked;
     private float _capacityLimitFraction = 1f;
@@ -22,8 +23,9 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder
 
     public Hediff_HumanTank()
     {
-        _chamberA = new ThingOwner<Thing>(this, false, LookMode.Deep);
-        _chamberB = new ThingOwner<Thing>(this, false, LookMode.Deep);
+        _chamberA = new ThingOwner<Thing>(this);
+        _chamberBHolder = new ChamberChildHolder(this);
+        _chamberB = new ThingOwner<Thing>(_chamberBHolder);
     }
 
     public bool IsDualTank => def == HumanTankerDefOf.HumanTanker_DualTank;
@@ -92,14 +94,8 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder
 
     public ThingDef? ChamberBLiquidDef => IsDualTank && _chamberB.Count > 0 ? _chamberB[0].def : null;
 
-    public override string LabelInBrackets
-    {
-        get
-        {
-            string baseText = $"{StoredLiters:F1}/{TotalCapacityLiters:F1} L ({FillFraction * 100f:F0}%)";
-            return baseText;
-        }
-    }
+    public override string LabelInBrackets =>
+        $"{StoredLiters:F1}/{TotalCapacityLiters:F1} L ({FillFraction * 100f:F0}%)";
 
     public int TryAddLiquid(Thing source)
     {
@@ -114,7 +110,7 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder
             TotalCapacityLiters,
             CapacityLimitFraction,
             source.def.defName,
-            source.GetStatValue(StatDefOf.Mass),
+            source.def.BaseMass,
             source.stackCount,
             ChamberALiquidDef?.defName,
             StoredLitersA,
@@ -180,8 +176,8 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder
     public override void ExposeData()
     {
         base.ExposeData();
-        Scribe_Deep.Look(ref _chamberA, "chamberA", this, false, LookMode.Deep);
-        Scribe_Deep.Look(ref _chamberB, "chamberB", this, false, LookMode.Deep);
+        Scribe_Deep.Look(ref _chamberA, "chamberA", this);
+        Scribe_Deep.Look(ref _chamberB, "chamberB", _chamberBHolder);
         Scribe_Values.Look(ref _chambersLinked, "chambersLinked", false);
         Scribe_Values.Look(ref _capacityLimitFraction, "capacityLimitFraction", 1f);
         Scribe_Values.Look(ref _hasAutoFeed, "hasAutoFeed", false);
@@ -190,8 +186,8 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder
         Scribe_Values.Look(ref _hasFermentation, "hasFermentation", false);
         Scribe_Values.Look(ref _occupiedKidneySide, "occupiedKidneySide", null);
 
-        _chamberA ??= new ThingOwner<Thing>(this, false, LookMode.Deep);
-        _chamberB ??= new ThingOwner<Thing>(this, false, LookMode.Deep);
+        _chamberA ??= new ThingOwner<Thing>(this);
+        _chamberB ??= new ThingOwner<Thing>(_chamberBHolder);
         _capacityLimitFraction = Math.Clamp(float.IsFinite(_capacityLimitFraction) ? _capacityLimitFraction : 1f, 0f, 1f);
     }
 
@@ -202,7 +198,7 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder
         ThingOwnerUtility.AppendThingHoldersFromThings(outChildren, _chamberA);
         if (IsDualTank)
         {
-            ThingOwnerUtility.AppendThingHoldersFromThings(outChildren, _chamberB);
+            outChildren.Add(_chamberBHolder);
         }
     }
 
@@ -232,14 +228,14 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder
                 continue;
             }
 
-            float unitLiters = TankMath.ComputeUnitLiters(thing.GetStatValue(StatDefOf.Mass));
+            float unitLiters = TankMath.ComputeUnitLiters(thing.def.BaseMass);
             total += unitLiters * thing.stackCount;
         }
 
         return total;
     }
 
-    private static int TransferToChamber(Thing source, ThingOwner<Thing> chamber, int count)
+    private int TransferToChamber(Thing source, ThingOwner<Thing> chamber, int count)
     {
         int toTake = Math.Min(count, source.stackCount);
         if (toTake <= 0)
@@ -247,18 +243,61 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder
             return 0;
         }
 
+        bool wasSpawned = source.Spawned;
+        Map? prevMap = source.MapHeld;
+        IntVec3 prevPos = source.PositionHeld;
+        ThingOwner? prevOwner = source.holdingOwner;
+
         Thing split = toTake == source.stackCount ? source : source.SplitOff(toTake);
         if (split.Spawned)
         {
             split.DeSpawn();
         }
+        else if (split.holdingOwner != null)
+        {
+            split.holdingOwner.Remove(split);
+        }
 
         int absorbed = chamber.TryAdd(split, toTake, canMergeWithExistingStacks: true);
-        if (absorbed <= 0 && !split.Destroyed && split != source)
+        if (absorbed < toTake && !split.Destroyed && split.stackCount > 0)
         {
-            source.TryAbsorbStack(split, respectStackLimit: false);
+            if (split != source && !source.Destroyed)
+            {
+                source.TryAbsorbStack(split, respectStackLimit: false);
+            }
+            else if (prevOwner != null && prevOwner.TryAdd(split, canMergeWithExistingStacks: true))
+            {
+                // Restored to original ThingOwner
+            }
+            else if (wasSpawned && prevMap != null && prevPos.IsValid)
+            {
+                GenPlace.TryPlaceThing(split, prevPos, prevMap, ThingPlaceMode.Near);
+            }
+            else if (pawn?.MapHeld != null && pawn.PositionHeld.IsValid)
+            {
+                GenPlace.TryPlaceThing(split, pawn.PositionHeld, pawn.MapHeld, ThingPlaceMode.Near);
+            }
         }
 
         return absorbed;
+    }
+
+    private sealed class ChamberChildHolder : IThingHolder
+    {
+        private readonly Hediff_HumanTank _owner;
+
+        public ChamberChildHolder(Hediff_HumanTank owner)
+        {
+            _owner = owner;
+        }
+
+        public IThingHolder ParentHolder => _owner;
+
+        public void GetChildHolders(List<IThingHolder> outChildren)
+        {
+            ThingOwnerUtility.AppendThingHoldersFromThings(outChildren, _owner._chamberB);
+        }
+
+        public ThingOwner GetDirectlyHeldThings() => _owner._chamberB;
     }
 }

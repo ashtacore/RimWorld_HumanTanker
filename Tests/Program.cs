@@ -277,6 +277,21 @@ internal static class Program
         AssertEqual(300, dualLinked.AddToChamberA, "Linked dual adds remaining 15L (300 Chemfuel)");
         AssertEqual(0, dualLinked.AddToChamberB, "Linked dual consolidates in A");
 
+        // Unlinked dual tank keeps Chamber A fluid confined to A rather than spilling into empty B
+        TankAllocationPlan unlinkedNoSpill = DualTankAllocator.PlanInsertion(
+            isDualTank: true, chambersLinked: false, totalCapacityLiters: 20f, capacityLimitFraction: 1f,
+            liquidDefName: "Chemfuel", itemBaseMass: 0.05f, requestedCount: 300,
+            chamberALiquid: "Chemfuel", chamberAStoredLiters: 5f, chamberBLiquid: null, chamberBStoredLiters: 0f);
+        AssertEqual(100, unlinkedNoSpill.AddToChamberA, "Unlinked fills remaining 5L in Chamber A");
+        AssertEqual(0, unlinkedNoSpill.AddToChamberB, "Unlinked does not spill A fluid into empty B");
+
+        // Linked dual tank rejects incoming fluid if Chamber B holds a different fluid
+        TankAllocationPlan linkedConflictB = DualTankAllocator.PlanInsertion(
+            isDualTank: true, chambersLinked: true, totalCapacityLiters: 20f, capacityLimitFraction: 1f,
+            liquidDefName: "Chemfuel", itemBaseMass: 0.05f, requestedCount: 100,
+            chamberALiquid: "Chemfuel", chamberAStoredLiters: 5f, chamberBLiquid: "Milk", chamberBStoredLiters: 2f);
+        AssertEqual(0, linkedConflictB.TotalAdded, "Linked dual rejects conflict in Chamber B");
+
         TankAllocationPlan limited = DualTankAllocator.PlanInsertion(
             isDualTank: false, chambersLinked: false, totalCapacityLiters: 10f, capacityLimitFraction: 0.5f,
             liquidDefName: "Chemfuel", itemBaseMass: 0.05f, requestedCount: 200,

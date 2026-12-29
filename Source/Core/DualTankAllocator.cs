@@ -52,8 +52,8 @@ public static class DualTankAllocator
 
         if (chambersLinked)
         {
-            string? activeLiquid = storedA > 0f ? chamberALiquid : (storedB > 0f ? chamberBLiquid : null);
-            if (activeLiquid != null && !string.Equals(activeLiquid, liquidDefName, StringComparison.Ordinal))
+            if (!ChamberMatches(chamberALiquid, storedA, liquidDefName)
+                || !ChamberMatches(chamberBLiquid, storedB, liquidDefName))
             {
                 return new TankAllocationPlan(0, 0);
             }
@@ -71,29 +71,35 @@ public static class DualTankAllocator
         bool aHasSame = storedA > 0f && string.Equals(chamberALiquid, liquidDefName, StringComparison.Ordinal);
         bool bHasSame = storedB > 0f && string.Equals(chamberBLiquid, liquidDefName, StringComparison.Ordinal);
 
-        if (aHasSame)
+        if (aHasSame || bHasSame)
         {
-            addA = Math.Min(remainingReq, TankMath.ComputeMaxUnitsForCapacity(MathF.Max(0f, perChamberMax - storedA), unitLiters));
-            remainingReq -= addA;
-        }
-        else if (bHasSame)
-        {
-            addB = Math.Min(remainingReq, TankMath.ComputeMaxUnitsForCapacity(MathF.Max(0f, perChamberMax - storedB), unitLiters));
-            remainingReq -= addB;
+            if (aHasSame)
+            {
+                addA = Math.Min(remainingReq, TankMath.ComputeMaxUnitsForCapacity(MathF.Max(0f, perChamberMax - storedA), unitLiters));
+                remainingReq -= addA;
+            }
+
+            if (bHasSame && remainingReq > 0)
+            {
+                addB = Math.Min(remainingReq, TankMath.ComputeMaxUnitsForCapacity(MathF.Max(0f, perChamberMax - storedB), unitLiters));
+            }
+
+            return new TankAllocationPlan(addA, addB);
         }
 
-        if (remainingReq > 0 && addA == 0 && storedA <= 0f)
+        if (storedA <= 0f)
         {
             addA = Math.Min(remainingReq, TankMath.ComputeMaxUnitsForCapacity(perChamberMax, unitLiters));
-            remainingReq -= addA;
+            return new TankAllocationPlan(addA, 0);
         }
 
-        if (remainingReq > 0 && addB == 0 && storedB <= 0f)
+        if (storedB <= 0f)
         {
             addB = Math.Min(remainingReq, TankMath.ComputeMaxUnitsForCapacity(perChamberMax, unitLiters));
+            return new TankAllocationPlan(0, addB);
         }
 
-        return new TankAllocationPlan(addA, addB);
+        return new TankAllocationPlan(0, 0);
     }
 
     private static bool ChamberMatches(string? existingLiquid, float storedLiters, string incomingLiquid)

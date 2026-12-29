@@ -18,7 +18,7 @@
   </HediffDef>
 
   <!-- Basic Tank Item -->
-  <ThingDef ParentName="BodyPartProstheticBase">
+  <ThingDef ParentName="BodyPartProstheticMakeableBase">
     <defName>HumanTanker_BasicTank</defName>
     <label>human liquid tank</label>
     <description>A lined cybernetic fluid reservoir engineered to replace part of a humanlike stomach and intestinal cavity. Allows the host to store, transport, and dispense bulk liquids.</description>
@@ -93,6 +93,8 @@
     <labelNoun>a dual tank auxiliary chamber</labelNoun>
     <description>Auxiliary fluid chamber of a dual human liquid tank occupying this kidney cavity.</description>
     <isBad>false</isBad>
+    <countsAsAddedPartOrImplant>false</countsAsAddedPartOrImplant>
+    <priceImpact>false</priceImpact>
     <addedPartProps>
       <solid>true</solid>
       <partEfficiency>0</partEfficiency>
