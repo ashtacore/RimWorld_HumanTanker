@@ -57,24 +57,36 @@ public sealed class JobDriver_FillTank : JobDriver
         Toil gotoTarget = Toils_Goto.GotoThing(TargetIndex.A, PathEndMode.ClosestTouch)
             .FailOnDespawnedNullOrForbidden(TargetIndex.A);
 
-        Toil pumpIn = ToilMaker.MakeToil("PumpIntoTank");
-        pumpIn.defaultCompleteMode = ToilCompleteMode.Delay;
-        pumpIn.initAction = () =>
+        Toil waitPump = ToilMaker.MakeToil("WaitPumpIntoTank");
+        waitPump.defaultCompleteMode = ToilCompleteMode.Delay;
+        waitPump.defaultDuration = BulkHaulPlanner.MinTransferTicks;
+        waitPump.initAction = () =>
         {
             Thing? thing = TargetA.Thing;
             Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
-            if (thing == null || tank == null)
+            if (thing == null || thing.Destroyed || tank == null)
             {
                 EndJobWith(JobCondition.Incompletable);
                 return;
             }
 
             int canFit = tank.EstimateCanAddCount(thing.def, thing.stackCount);
+            if (canFit <= 0)
+            {
+                EndJobWith(JobCondition.Succeeded);
+                return;
+            }
+
             float liters = canFit * TankMath.ComputeUnitLiters(thing.def.BaseMass);
-            ticksLeftThisToil = BulkHaulPlanner.ComputeTransferDurationTicks(liters, isPlumbingSourceOrDest: false);
+            int duration = BulkHaulPlanner.ComputeTransferDurationTicks(liters, isPlumbingSourceOrDest: false);
+            waitPump.defaultDuration = duration;
+            ticksLeftThisToil = duration;
         };
-        pumpIn.WithProgressBarToilDelay(TargetIndex.A);
-        pumpIn.AddFinishAction(() =>
+        waitPump.WithProgressBarToilDelay(TargetIndex.A);
+
+        Toil applyPump = ToilMaker.MakeToil("ApplyPumpIntoTank");
+        applyPump.defaultCompleteMode = ToilCompleteMode.Instant;
+        applyPump.initAction = () =>
         {
             Thing? thing = TargetA.Thing;
             Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
@@ -84,21 +96,35 @@ public sealed class JobDriver_FillTank : JobDriver
             }
 
             job.SetTarget(TargetIndex.A, LocalTargetInfo.Invalid);
-        });
+        };
 
         Toil jumpIfMore = ToilMaker.MakeToil("CheckMoreFillTargets");
+        jumpIfMore.defaultCompleteMode = ToilCompleteMode.Instant;
         jumpIfMore.initAction = () =>
         {
             Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
-            if (tank != null && job.targetQueueA != null && job.targetQueueA.Count > 0 && tank.RemainingEffectiveCapacityLiters >= TankMath.MinUnitLiters)
+            if (tank == null || job.targetQueueA == null || job.targetQueueA.Count == 0)
             {
-                JumpToToil(extractNext);
+                return;
+            }
+
+            while (job.targetQueueA.Count > 0)
+            {
+                Thing? next = job.targetQueueA[0].Thing;
+                if (next != null && !next.Destroyed && next.Spawned && tank.EstimateCanAddCount(next.def, next.stackCount) > 0)
+                {
+                    JumpToToil(extractNext);
+                    return;
+                }
+
+                job.targetQueueA.RemoveAt(0);
             }
         };
 
         yield return extractNext;
         yield return gotoTarget;
-        yield return pumpIn;
+        yield return waitPump;
+        yield return applyPump;
         yield return jumpIfMore;
     }
 }

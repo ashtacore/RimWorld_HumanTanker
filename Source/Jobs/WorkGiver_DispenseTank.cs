@@ -21,7 +21,7 @@ public sealed class WorkGiver_DispenseTank : WorkGiver
             return null;
         }
 
-        Job? job = TryMakeDispenseJobForChamber(pawn, tank, tank.ChamberA, tank.GetStoreSettingsForChamber(0).Priority);
+        Job? job = TryMakeDispenseJobForChamber(pawn, tank, tank.ChamberA, tank.GetStoreSettingsForChamber(0));
         if (job != null)
         {
             return job;
@@ -29,7 +29,7 @@ public sealed class WorkGiver_DispenseTank : WorkGiver
 
         if (tank.IsDualTank)
         {
-            return TryMakeDispenseJobForChamber(pawn, tank, tank.ChamberB, tank.GetStoreSettingsForChamber(1).Priority);
+            return TryMakeDispenseJobForChamber(pawn, tank, tank.ChamberB, tank.GetStoreSettingsForChamber(1));
         }
 
         return null;
@@ -39,7 +39,7 @@ public sealed class WorkGiver_DispenseTank : WorkGiver
         Pawn pawn,
         Hediff_HumanTank tank,
         ThingOwner<Thing> chamber,
-        StoragePriority chamberPriority)
+        StorageSettings chamberSettings)
     {
         if (chamber.Count == 0)
         {
@@ -52,15 +52,17 @@ public sealed class WorkGiver_DispenseTank : WorkGiver
             return null;
         }
 
-        StoragePriority effectivePriority = tank.AllowsLiquid(sample.def) ? chamberPriority : StoragePriority.Unstored;
-        if (!StoreUtility.TryFindBestBetterStorageFor(
+        StoragePriority effectivePriority = chamberSettings.AllowedToAccept(sample.def)
+            ? chamberSettings.Priority
+            : StoragePriority.Unstored;
+
+        if (!StoreUtility.TryFindBestBetterStoreCellFor(
                 sample,
                 pawn,
                 pawn.Map,
                 effectivePriority,
                 pawn.Faction,
                 out IntVec3 foundCell,
-                out _,
                 needAccurateResult: true))
         {
             return null;
@@ -71,8 +73,15 @@ public sealed class WorkGiver_DispenseTank : WorkGiver
             return null;
         }
 
+        int cellSpace = foundCell.GetItemStackSpaceLeftFor(pawn.Map, sample.def);
+        if (cellSpace <= 0)
+        {
+            return null;
+        }
+
         Job job = JobMaker.MakeJob(HumanTankerJobDefOf.HumanTanker_DispenseTank, foundCell);
-        job.count = tank.CountStored(sample.def);
+        job.thingDefToCarry = sample.def;
+        job.count = System.Math.Min(tank.CountStored(sample.def), cellSpace);
         return job;
     }
 }

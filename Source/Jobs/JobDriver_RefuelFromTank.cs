@@ -22,23 +22,33 @@ public sealed class JobDriver_RefuelFromTank : JobDriver
     {
         this.FailOnDespawnedNullOrForbidden(TargetIndex.A);
         this.FailOn(() => TankUtility.TryGetTank(pawn) == null);
+        this.FailOn(() =>
+        {
+            CompRefuelable? comp = TargetA.Thing?.TryGetComp<CompRefuelable>();
+            return comp == null || comp.IsFull;
+        });
 
         yield return Toils_Goto.GotoThing(TargetIndex.A, PathEndMode.Touch);
 
-        Toil refuel = ToilMaker.MakeToil("RefuelFromTank");
-        refuel.defaultCompleteMode = ToilCompleteMode.Delay;
-        refuel.initAction = () =>
+        Toil waitRefuel = ToilMaker.MakeToil("WaitRefuelFromTank");
+        waitRefuel.defaultCompleteMode = ToilCompleteMode.Delay;
+        int duration = BulkHaulPlanner.ComputeRefuelDurationTicks(
+            VanillaRefuelTicks,
+            HumanTankerMod.Settings.RefuelSpeedMultiplier);
+        waitRefuel.defaultDuration = duration;
+        waitRefuel.initAction = () =>
         {
-            ticksLeftThisToil = BulkHaulPlanner.ComputeRefuelDurationTicks(
-                VanillaRefuelTicks,
-                HumanTankerMod.Settings.RefuelSpeedMultiplier);
+            ticksLeftThisToil = duration;
         };
-        refuel.WithProgressBarToilDelay(TargetIndex.A);
-        refuel.AddFinishAction(() =>
+        waitRefuel.WithProgressBarToilDelay(TargetIndex.A);
+
+        Toil applyRefuel = ToilMaker.MakeToil("ApplyRefuelFromTank");
+        applyRefuel.defaultCompleteMode = ToilCompleteMode.Instant;
+        applyRefuel.initAction = () =>
         {
             Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
             CompRefuelable? comp = TargetA.Thing?.TryGetComp<CompRefuelable>();
-            if (tank == null || comp == null)
+            if (tank == null || comp == null || comp.IsFull)
             {
                 return;
             }
@@ -55,20 +65,34 @@ public sealed class JobDriver_RefuelFromTank : JobDriver
                 return;
             }
 
-            int toTake = Math.Min(needed, tank.CountStored(matchingFuel));
-            if (toTake <= 0)
+            int available = tank.CountStored(matchingFuel);
+            if (comp.Props.atomicFueling && available < needed)
             {
                 return;
             }
 
-            if (tank.TryExtractLiquid(matchingFuel, toTake, out Thing? extracted) && extracted != null)
+            int remainingToRefuel = Math.Min(needed, available);
+            int totalRefueled = 0;
+            while (remainingToRefuel > 0)
             {
+                if (!tank.TryExtractLiquid(matchingFuel, remainingToRefuel, out Thing? extracted) || extracted == null)
+                {
+                    break;
+                }
+
                 int amount = extracted.stackCount;
                 extracted.Destroy();
-                comp.Refuel(amount);
+                totalRefueled += amount;
+                remainingToRefuel -= amount;
             }
-        });
 
-        yield return refuel;
+            if (totalRefueled > 0)
+            {
+                comp.Refuel(totalRefueled);
+            }
+        };
+
+        yield return waitRefuel;
+        yield return applyRefuel;
     }
 }

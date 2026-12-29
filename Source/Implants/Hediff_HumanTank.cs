@@ -89,6 +89,41 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
 
     public StoragePriority Priority => _storeSettingsA.Priority;
 
+    public StoragePriority GetEffectivePriorityForDef(ThingDef? def)
+    {
+        if (def == null || !IsDualTank || ChambersLinked)
+        {
+            return _storeSettingsA.Priority;
+        }
+
+        bool aAllowed = _storeSettingsA.AllowedToAccept(def);
+        bool bAllowed = _storeSettingsB.AllowedToAccept(def);
+
+        if (ChamberALiquidDef == def && aAllowed)
+        {
+            return _storeSettingsA.Priority;
+        }
+
+        if (ChamberBLiquidDef == def && bAllowed)
+        {
+            return _storeSettingsB.Priority;
+        }
+
+        if (aAllowed && !bAllowed)
+        {
+            return _storeSettingsA.Priority;
+        }
+
+        if (bAllowed && !aAllowed)
+        {
+            return _storeSettingsB.Priority;
+        }
+
+        return _storeSettingsA.Priority >= _storeSettingsB.Priority
+            ? _storeSettingsA.Priority
+            : _storeSettingsB.Priority;
+    }
+
     public bool IsDualTank => def == HumanTankerDefOf.HumanTanker_DualTank;
 
     public bool ChambersLinked

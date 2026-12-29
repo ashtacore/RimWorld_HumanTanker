@@ -29,6 +29,7 @@
     <description>Fill internal liquid tanks from available fluid sources.</description>
     <verb>Fill tank</verb>
     <naturalPriority>315</naturalPriority>
+    <alwaysStartActive>true</alwaysStartActive>
     <visible>false</visible>
     <workTags>
       <li>ManualDumb</li>
@@ -45,6 +46,7 @@
     <description>Dispense liquids from internal tanks into higher-priority storage.</description>
     <verb>Dispense tank</verb>
     <naturalPriority>318</naturalPriority>
+    <alwaysStartActive>true</alwaysStartActive>
     <visible>false</visible>
     <workTags>
       <li>ManualDumb</li>

@@ -10,6 +10,8 @@ namespace HumanTanker.Jobs;
 
 public sealed class WorkGiver_FillTank : WorkGiver_Scanner
 {
+    public override ThingRequest PotentialWorkThingRequest => ThingRequest.ForGroup(ThingRequestGroup.HaulableEver);
+
     public override PathEndMode PathEndMode => PathEndMode.ClosestTouch;
 
     public override bool ShouldSkip(Pawn pawn, bool forced = false)
@@ -18,16 +20,10 @@ public sealed class WorkGiver_FillTank : WorkGiver_Scanner
         return tank == null || tank.RemainingEffectiveCapacityLiters < TankMath.MinUnitLiters;
     }
 
-    public override IEnumerable<Thing> PotentialWorkThingsGlobal(Pawn pawn)
-    {
-        return (IEnumerable<Thing>?)pawn.Map?.listerThings.ThingsInGroup(ThingRequestGroup.HaulableEver)
-            ?? System.Array.Empty<Thing>();
-    }
-
     public override bool HasJobOnThing(Pawn pawn, Thing t, bool forced = false)
     {
         Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
-        if (tank == null || t == null || t.Destroyed || !t.Spawned || t.IsForbidden(pawn))
+        if (tank == null || t == null || t.Destroyed || !t.Spawned || t.IsBurning() || t.IsForbidden(pawn))
         {
             return false;
         }
@@ -47,7 +43,7 @@ public sealed class WorkGiver_FillTank : WorkGiver_Scanner
             return false;
         }
 
-        return pawn.CanReserveAndReach(t, PathEndMode.ClosestTouch, Danger.Some);
+        return pawn.CanReserveAndReach(t, PathEndMode.ClosestTouch, Danger.Some, ignoreOtherReservations: forced);
     }
 
     public override Job? JobOnThing(Pawn pawn, Thing t, bool forced = false)
@@ -59,10 +55,12 @@ public sealed class WorkGiver_FillTank : WorkGiver_Scanner
         }
 
         Job job = JobMaker.MakeJob(HumanTankerJobDefOf.HumanTanker_FillTank, t);
-        float remainingAfterFirst = tank.RemainingEffectiveCapacityLiters
-            - System.Math.Min(t.stackCount, tank.EstimateCanAddCount(t.def, t.stackCount)) * TankMath.ComputeUnitLiters(t.def.BaseMass);
+        int maxForDef = tank.EstimateCanAddCount(t.def, int.MaxValue);
+        int firstTake = System.Math.Min(t.stackCount, maxForDef);
+        int remainingUnitsForDef = System.Math.Max(0, maxForDef - firstTake);
+        float remainingLitersForDef = remainingUnitsForDef * TankMath.ComputeUnitLiters(t.def.BaseMass);
 
-        if (remainingAfterFirst >= TankMath.MinUnitLiters)
+        if (remainingLitersForDef >= TankMath.MinUnitLiters)
         {
             List<Thing> sameDefThings = pawn.Map.listerThings.ThingsOfDef(t.def);
             List<HaulSourceCandidate> candidates = new();
@@ -72,7 +70,7 @@ public sealed class WorkGiver_FillTank : WorkGiver_Scanner
             for (int i = 0; i < sameDefThings.Count; i++)
             {
                 Thing other = sameDefThings[i];
-                if (other == t || other.Destroyed || !other.Spawned || other.IsForbidden(pawn))
+                if (other == t || other.Destroyed || !other.Spawned || other.IsBurning() || other.IsForbidden(pawn))
                 {
                     continue;
                 }
@@ -82,7 +80,7 @@ public sealed class WorkGiver_FillTank : WorkGiver_Scanner
                     continue;
                 }
 
-                if (!pawn.CanReserveAndReach(other, PathEndMode.ClosestTouch, Danger.Some))
+                if (!pawn.CanReserveAndReach(other, PathEndMode.ClosestTouch, Danger.Some, ignoreOtherReservations: forced))
                 {
                     continue;
                 }
@@ -96,7 +94,7 @@ public sealed class WorkGiver_FillTank : WorkGiver_Scanner
                     other.stackCount));
             }
 
-            List<int> selected = BulkHaulPlanner.PlanBulkHaulIndices(remainingAfterFirst, candidates);
+            List<int> selected = BulkHaulPlanner.PlanBulkHaulIndices(remainingLitersForDef, candidates);
             if (selected.Count > 0)
             {
                 job.targetQueueA = new List<LocalTargetInfo>(selected.Count);
@@ -113,21 +111,21 @@ public sealed class WorkGiver_FillTank : WorkGiver_Scanner
     private static bool ShouldPullStackIntoTank(Pawn pawn, Hediff_HumanTank tank, Thing stack)
     {
         StoragePriority currentPriority = StoreUtility.CurrentStoragePriorityOf(stack);
-        if (currentPriority < tank.Priority)
+        StoragePriority targetChamberPriority = tank.GetEffectivePriorityForDef(stack.def);
+        if (currentPriority < targetChamberPriority)
         {
             return true;
         }
 
-        // Smart bulk hauling: also allow filling when a higher-priority stockpile exists elsewhere on the map
-        if (StoreUtility.TryFindBestBetterStorageFor(
+        // Smart bulk hauling: also allow filling when a higher-priority stockpile cell exists elsewhere on the map
+        if (StoreUtility.TryFindBestBetterStoreCellFor(
                 stack,
                 pawn,
                 pawn.Map,
                 currentPriority,
                 pawn.Faction,
-                out _,
-                out _,
-                needAccurateResult: false))
+                out IntVec3 betterCell,
+                needAccurateResult: false) && betterCell.IsValid)
         {
             return true;
         }

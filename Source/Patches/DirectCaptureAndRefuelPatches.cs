@@ -4,7 +4,6 @@ using HarmonyLib;
 using HumanTanker.Core;
 using HumanTanker.Implants;
 using HumanTanker.Jobs;
-using HumanTanker.Storage;
 using RimWorld;
 using Verse;
 using Verse.AI;
@@ -16,9 +15,14 @@ internal static class DirectCaptureContext
     [ThreadStatic]
     private static Pawn? _activePawn;
 
-    public static Pawn? ActivePawn => _activePawn;
+    [ThreadStatic]
+    private static bool _suppressNestedGenPlace;
+
+    public static Pawn? ActivePawn => _suppressNestedGenPlace ? null : _activePawn;
 
     public static IDisposable Enter(Pawn pawn) => new Scope(pawn);
+
+    public static IDisposable SuppressNested() => new SuppressScope();
 
     private sealed class Scope : IDisposable
     {
@@ -37,6 +41,27 @@ internal static class DirectCaptureContext
             {
                 _disposed = true;
                 _activePawn = _previous;
+            }
+        }
+    }
+
+    private sealed class SuppressScope : IDisposable
+    {
+        private readonly bool _previous;
+        private bool _disposed;
+
+        public SuppressScope()
+        {
+            _previous = _suppressNestedGenPlace;
+            _suppressNestedGenPlace = true;
+        }
+
+        public void Dispose()
+        {
+            if (!_disposed)
+            {
+                _disposed = true;
+                _suppressNestedGenPlace = _previous;
             }
         }
     }
@@ -64,8 +89,9 @@ public static class Patch_GenRecipe_MakeRecipeProducts_DirectCapture
                     liquidAllowedByTank: tank.AllowsLiquid(product.def),
                     remainingCapacityLiters: tank.RemainingEffectiveCapacityLiters))
             {
-                tank.TryAddLiquid(product);
-                if (product.Destroyed || product.stackCount <= 0)
+                int originalCount = product.stackCount;
+                int added = tank.TryAddLiquid(product);
+                if (added >= originalCount || product.Destroyed || product.stackCount <= 0 || product.holdingOwner != null)
                 {
                     continue;
                 }
@@ -123,8 +149,14 @@ public static class Patch_GenPlace_DirectCaptureIntercept
             return true;
         }
 
-        tank.TryAddLiquid(thing);
-        if (thing.Destroyed || thing.stackCount <= 0)
+        int originalCount = thing.stackCount;
+        int added;
+        using (DirectCaptureContext.SuppressNested())
+        {
+            added = tank.TryAddLiquid(thing);
+        }
+
+        if (added >= originalCount || thing.Destroyed || thing.stackCount <= 0 || thing.holdingOwner != null)
         {
             __result = true;
             return false;
@@ -144,22 +176,60 @@ public static class Patch_RefuelWorkGiverUtility_CanRefuel
             return;
         }
 
-        CompRefuelable? comp = t.TryGetComp<CompRefuelable>();
-        if (comp == null || comp.IsFull || (!forced && !comp.ShouldAutoRefuelNow))
-        {
-            return;
-        }
-
-        if (t.IsForbidden(pawn) || !pawn.CanReserveAndReach(t, PathEndMode.Touch, Danger.Some))
-        {
-            return;
-        }
-
-        Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
-        if (tank != null && tank.FindFirstMatchingFuelDef(comp.Props.fuelFilter) != null)
+        if (CanRefuelFromTank(pawn, t, forced))
         {
             __result = true;
         }
+    }
+
+    internal static bool CanRefuelFromTank(Pawn pawn, Thing t, bool forced)
+    {
+        CompRefuelable? comp = t.TryGetComp<CompRefuelable>();
+        if (comp == null || comp.IsFull || t.Fogged() || t.IsForbidden(pawn))
+        {
+            return false;
+        }
+
+        if (t.Faction != pawn.Faction)
+        {
+            return false;
+        }
+
+        if (!forced && (!comp.allowAutoRefuel || !comp.ShouldAutoRefuelNow))
+        {
+            return false;
+        }
+
+        if (!comp.Props.allowRefuelIfNotEmpty && comp.HasFuel)
+        {
+            return false;
+        }
+
+        if (t.TryGetComp<CompInteractable>() is { OnCooldown: true })
+        {
+            return false;
+        }
+
+        Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
+        if (tank == null)
+        {
+            return false;
+        }
+
+        ThingDef? matchingFuel = tank.FindFirstMatchingFuelDef(comp.Props.fuelFilter);
+        if (matchingFuel == null)
+        {
+            return false;
+        }
+
+        int needed = comp.GetFuelCountToFullyRefuel();
+        int stored = tank.CountStored(matchingFuel);
+        if (stored <= 0 || (comp.Props.atomicFueling && stored < needed))
+        {
+            return false;
+        }
+
+        return pawn.CanReserveAndReach(t, PathEndMode.Touch, Danger.Some, ignoreOtherReservations: forced);
     }
 }
 
@@ -167,21 +237,14 @@ public static class Patch_RefuelWorkGiverUtility_CanRefuel
     typeof(Pawn), typeof(Thing), typeof(bool), typeof(JobDef), typeof(JobDef))]
 public static class Patch_RefuelWorkGiverUtility_RefuelJob
 {
-    public static bool Prefix(Pawn pawn, Thing t, ref Job? __result)
+    public static bool Prefix(Pawn pawn, Thing t, bool forced, ref Job? __result)
     {
         if (pawn == null || t == null)
         {
             return true;
         }
 
-        CompRefuelable? comp = t.TryGetComp<CompRefuelable>();
-        Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
-        if (comp == null || tank == null || comp.GetFuelCountToFullyRefuel() <= 0)
-        {
-            return true;
-        }
-
-        if (tank.FindFirstMatchingFuelDef(comp.Props.fuelFilter) == null)
+        if (!Patch_RefuelWorkGiverUtility_CanRefuel.CanRefuelFromTank(pawn, t, forced))
         {
             return true;
         }
