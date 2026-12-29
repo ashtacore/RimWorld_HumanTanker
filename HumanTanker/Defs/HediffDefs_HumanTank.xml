@@ -1,0 +1,187 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+  <!-- Basic Tank Hediff -->
+  <HediffDef ParentName="AddedBodyPartBase">
+    <defName>HumanTanker_BasicTank</defName>
+    <hediffClass>HumanTanker.Implants.Hediff_HumanTank</hediffClass>
+    <label>human liquid tank</label>
+    <labelNoun>a human liquid tank</labelNoun>
+    <description>An internal cybernetic reservoir replacing part of the stomach and intestinal cavity to store bulk liquids. Reduces non-autofeed nutrition efficiency by 15% and adjusts movement and carrying capacity based on fill level.</description>
+    <descriptionHyperlinks>
+      <ThingDef>HumanTanker_BasicTank</ThingDef>
+    </descriptionHyperlinks>
+    <spawnThingOnRemoved>HumanTanker_BasicTank</spawnThingOnRemoved>
+    <addedPartProps>
+      <solid>true</solid>
+      <partEfficiency>0.85</partEfficiency>
+    </addedPartProps>
+  </HediffDef>
+
+  <!-- Basic Tank Item -->
+  <ThingDef ParentName="BodyPartProstheticBase">
+    <defName>HumanTanker_BasicTank</defName>
+    <label>human liquid tank</label>
+    <description>A lined cybernetic fluid reservoir engineered to replace part of a humanlike stomach and intestinal cavity. Allows the host to store, transport, and dispense bulk liquids.</description>
+    <descriptionHyperlinks>
+      <RecipeDef>HumanTanker_InstallBasicTank</RecipeDef>
+    </descriptionHyperlinks>
+    <costList>
+      <Steel>45</Steel>
+      <ComponentIndustrial>4</ComponentIndustrial>
+    </costList>
+    <statBases>
+      <Mass>2.5</Mass>
+      <WorkToMake>14000</WorkToMake>
+    </statBases>
+    <recipeMaker>
+      <researchPrerequisite>Prosthetics</researchPrerequisite>
+    </recipeMaker>
+  </ThingDef>
+
+  <!-- Basic Tank Surgery -->
+  <RecipeDef ParentName="SurgeryInstallBodyPartArtificialBase">
+    <defName>HumanTanker_InstallBasicTank</defName>
+    <label>install human liquid tank</label>
+    <description>Install a human liquid tank in the stomach cavity.</description>
+    <descriptionHyperlinks>
+      <ThingDef>HumanTanker_BasicTank</ThingDef>
+      <HediffDef>HumanTanker_BasicTank</HediffDef>
+    </descriptionHyperlinks>
+    <jobString>Installing human liquid tank.</jobString>
+    <ingredients>
+      <li>
+        <filter>
+          <thingDefs>
+            <li>HumanTanker_BasicTank</li>
+          </thingDefs>
+        </filter>
+        <count>1</count>
+      </li>
+    </ingredients>
+    <fixedIngredientFilter>
+      <thingDefs>
+        <li>HumanTanker_BasicTank</li>
+      </thingDefs>
+    </fixedIngredientFilter>
+    <appliedOnFixedBodyParts>
+      <li>Stomach</li>
+    </appliedOnFixedBodyParts>
+    <addsHediff>HumanTanker_BasicTank</addsHediff>
+  </RecipeDef>
+
+  <!-- Dual Tank Hediff -->
+  <HediffDef ParentName="AddedBodyPartBase">
+    <defName>HumanTanker_DualTank</defName>
+    <hediffClass>HumanTanker.Implants.Hediff_HumanTank</hediffClass>
+    <label>dual human liquid tank</label>
+    <labelNoun>a dual human liquid tank</labelNoun>
+    <description>An expanded twin-chamber cybernetic liquid reservoir occupying the stomach cavity and one kidney space. Stores two distinct liquids or double capacity of a single liquid.</description>
+    <descriptionHyperlinks>
+      <ThingDef>HumanTanker_DualTank</ThingDef>
+    </descriptionHyperlinks>
+    <spawnThingOnRemoved>HumanTanker_DualTank</spawnThingOnRemoved>
+    <addedPartProps>
+      <solid>true</solid>
+      <partEfficiency>0.85</partEfficiency>
+    </addedPartProps>
+  </HediffDef>
+
+  <!-- Dual Tank Kidney Cavity Marker -->
+  <HediffDef ParentName="AddedBodyPartBase">
+    <defName>HumanTanker_DualTankKidneyCavity</defName>
+    <label>dual tank auxiliary chamber</label>
+    <labelNoun>a dual tank auxiliary chamber</labelNoun>
+    <description>Auxiliary fluid chamber of a dual human liquid tank occupying this kidney cavity.</description>
+    <isBad>false</isBad>
+    <addedPartProps>
+      <solid>true</solid>
+      <partEfficiency>0</partEfficiency>
+    </addedPartProps>
+  </HediffDef>
+
+  <!-- Dual Tank Item -->
+  <ThingDef ParentName="BodyPartBionicBase">
+    <defName>HumanTanker_DualTank</defName>
+    <label>dual human liquid tank</label>
+    <description>A high-capacity twin-chamber bionic reservoir that occupies the stomach and one kidney cavity, enabling storage of two separate liquids or double capacity of one liquid.</description>
+    <descriptionHyperlinks>
+      <RecipeDef>HumanTanker_InstallDualTankLeft</RecipeDef>
+      <RecipeDef>HumanTanker_InstallDualTankRight</RecipeDef>
+    </descriptionHyperlinks>
+    <costList>
+      <Plasteel>25</Plasteel>
+      <ComponentSpacer>4</ComponentSpacer>
+    </costList>
+    <statBases>
+      <Mass>3.5</Mass>
+      <WorkToMake>24000</WorkToMake>
+    </statBases>
+    <recipeMaker>
+      <researchPrerequisite>Bionics</researchPrerequisite>
+    </recipeMaker>
+  </ThingDef>
+
+  <!-- Dual Tank Surgery (Left Kidney) -->
+  <RecipeDef ParentName="SurgeryInstallBodyPartArtificialBase">
+    <defName>HumanTanker_InstallDualTankLeft</defName>
+    <workerClass>HumanTanker.Implants.Recipe_InstallDualTankLeft</workerClass>
+    <label>install dual liquid tank (left kidney)</label>
+    <description>Install a dual human liquid tank using the stomach and left kidney cavity. If the left kidney is intact, it is harvested for reuse; blocked if the right kidney is missing.</description>
+    <descriptionHyperlinks>
+      <ThingDef>HumanTanker_DualTank</ThingDef>
+      <HediffDef>HumanTanker_DualTank</HediffDef>
+    </descriptionHyperlinks>
+    <jobString>Installing dual human liquid tank.</jobString>
+    <ingredients>
+      <li>
+        <filter>
+          <thingDefs>
+            <li>HumanTanker_DualTank</li>
+          </thingDefs>
+        </filter>
+        <count>1</count>
+      </li>
+    </ingredients>
+    <fixedIngredientFilter>
+      <thingDefs>
+        <li>HumanTanker_DualTank</li>
+      </thingDefs>
+    </fixedIngredientFilter>
+    <appliedOnFixedBodyParts>
+      <li>Stomach</li>
+    </appliedOnFixedBodyParts>
+    <addsHediff>HumanTanker_DualTank</addsHediff>
+  </RecipeDef>
+
+  <!-- Dual Tank Surgery (Right Kidney) -->
+  <RecipeDef ParentName="SurgeryInstallBodyPartArtificialBase">
+    <defName>HumanTanker_InstallDualTankRight</defName>
+    <workerClass>HumanTanker.Implants.Recipe_InstallDualTankRight</workerClass>
+    <label>install dual liquid tank (right kidney)</label>
+    <description>Install a dual human liquid tank using the stomach and right kidney cavity. If the right kidney is intact, it is harvested for reuse; blocked if the left kidney is missing.</description>
+    <descriptionHyperlinks>
+      <ThingDef>HumanTanker_DualTank</ThingDef>
+      <HediffDef>HumanTanker_DualTank</HediffDef>
+    </descriptionHyperlinks>
+    <jobString>Installing dual human liquid tank.</jobString>
+    <ingredients>
+      <li>
+        <filter>
+          <thingDefs>
+            <li>HumanTanker_DualTank</li>
+          </thingDefs>
+        </filter>
+        <count>1</count>
+      </li>
+    </ingredients>
+    <fixedIngredientFilter>
+      <thingDefs>
+        <li>HumanTanker_DualTank</li>
+      </thingDefs>
+    </fixedIngredientFilter>
+    <appliedOnFixedBodyParts>
+      <li>Stomach</li>
+    </appliedOnFixedBodyParts>
+    <addsHediff>HumanTanker_DualTank</addsHediff>
+  </RecipeDef>
+</Defs>

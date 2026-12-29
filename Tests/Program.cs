@@ -14,6 +14,11 @@ internal static class Program
         Run("Settings clamping enforces valid bounds for out-of-range values", TestSettingsClampingBounds);
         Run("Settings clamping replaces NaN and Infinity with safe defaults", TestSettingsNonFiniteFallback);
         Run("Settings ResetToDefaults restores all documented defaults after mutation", TestSettingsResetToDefaults);
+        Run("TankMath computes 10L default capacities across vanilla liquids and upgrades", TestTankCapacityAndMass);
+        Run("TankMath interpolates movement speed and carry capacity curves accurately", TestMovementAndCarryCurves);
+        Run("TankMath applies caravan weight factor and non-autofeed feeding penalty", TestCaravanMassAndNutrition);
+        Run("DualTankAllocator handles single, linked dual, and independent dual chambers", TestDualTankAllocator);
+        Run("KidneySurgeryRules allows missing slot, harvests intact, and blocks zero-kidney", TestKidneySurgeryRules);
 
         Console.WriteLine();
         Console.WriteLine($"HumanTanker.Tests: {_passed} passed, {_failed} failed.");
@@ -40,6 +45,14 @@ internal static class Program
         if (!EqualityComparer<T>.Default.Equals(expected, actual))
         {
             throw new InvalidOperationException($"{context}: expected <{expected}>, got <{actual}>.");
+        }
+    }
+
+    private static void AssertNear(float expected, float actual, float tolerance, string context)
+    {
+        if (MathF.Abs(expected - actual) > tolerance)
+        {
+            throw new InvalidOperationException($"{context}: expected <{expected}> +/- {tolerance}, got <{actual}>.");
         }
     }
 
@@ -198,5 +211,93 @@ internal static class Program
         AssertEqual(TankSettingsModel.DefaultEnableMoodThought, model.EnableMoodThought, nameof(model.EnableMoodThought));
         AssertEqual(TankSettingsModel.DefaultEnableDedicatedWorkTypes, model.EnableDedicatedWorkTypes, nameof(model.EnableDedicatedWorkTypes));
         AssertEqual(TankSettingsModel.DefaultDebugLogging, model.DebugLogging, nameof(model.DebugLogging));
+    }
+
+    private static void TestTankCapacityAndMass()
+    {
+        TankSettingsModel settings = new();
+
+        AssertNear(10f, TankMath.ComputeTotalCapacityLiters(settings, false, false), 0.001f, "Basic tank 10L");
+        AssertNear(20f, TankMath.ComputeTotalCapacityLiters(settings, true, false), 0.001f, "Dual tank 20L");
+        AssertNear(20f, TankMath.ComputeTotalCapacityLiters(settings, false, true), 0.001f, "Basic + Compression 20L");
+        AssertNear(40f, TankMath.ComputeTotalCapacityLiters(settings, true, true), 0.001f, "Dual + Compression 40L");
+
+        AssertEqual(200, TankMath.ComputeMaxUnitsForCapacity(10f, 0.05f), "10L Chemfuel units");
+        AssertEqual(222, TankMath.ComputeMaxUnitsForCapacity(10f, 0.045f), "10L Milk units");
+        AssertEqual(22, TankMath.ComputeMaxUnitsForCapacity(10f, 0.44f), "10L Nutrient Paste units");
+        AssertEqual(0, TankMath.ComputeMaxUnitsForCapacity(0f, 0.05f), "0L capacity");
+    }
+
+    private static void TestMovementAndCarryCurves()
+    {
+        TankSettingsModel settings = new();
+
+        AssertNear(1.15f, TankMath.ComputeMoveSpeedFactor(settings, 0f), 0.001f, "MoveSpeed 0%");
+        AssertNear(1.075f, TankMath.ComputeMoveSpeedFactor(settings, 0.125f), 0.001f, "MoveSpeed 12.5%");
+        AssertNear(1.00f, TankMath.ComputeMoveSpeedFactor(settings, 0.25f), 0.001f, "MoveSpeed 25%");
+        AssertNear(0.88f, TankMath.ComputeMoveSpeedFactor(settings, 0.50f), 0.001f, "MoveSpeed 50%");
+        AssertNear(0.75f, TankMath.ComputeMoveSpeedFactor(settings, 0.75f), 0.001f, "MoveSpeed 75%");
+        AssertNear(0.60f, TankMath.ComputeMoveSpeedFactor(settings, 1.00f), 0.001f, "MoveSpeed 100%");
+
+        AssertNear(1.00f, TankMath.ComputeCarryCapacityFactor(settings, 0f), 0.001f, "Carry 0% no empty buff");
+        AssertNear(1.00f, TankMath.ComputeCarryCapacityFactor(settings, 0.25f), 0.001f, "Carry 25%");
+        AssertNear(0.65f, TankMath.ComputeCarryCapacityFactor(settings, 1.00f), 0.001f, "Carry 100%");
+    }
+
+    private static void TestCaravanMassAndNutrition()
+    {
+        TankSettingsModel settings = new();
+
+        AssertNear(5f, TankMath.ComputeCaravanMassContribution(settings, 10f), 0.001f, "10L caravan mass at 50%");
+        AssertNear(20f, TankMath.ComputeCaravanMassContribution(settings, 40f), 0.001f, "40L caravan mass at 50%");
+
+        AssertNear(0.765f, TankMath.ComputeEffectiveNutrition(settings, 0.90f, isAutoFeed: false), 0.001f, "Normal eating -15%");
+        AssertNear(0.90f, TankMath.ComputeEffectiveNutrition(settings, 0.90f, isAutoFeed: true), 0.001f, "Auto-Feed 100%");
+    }
+
+    private static void TestDualTankAllocator()
+    {
+        TankAllocationPlan mismatch = DualTankAllocator.PlanInsertion(
+            isDualTank: false, chambersLinked: false, totalCapacityLiters: 10f, capacityLimitFraction: 1f,
+            liquidDefName: "Milk", itemBaseMass: 0.045f, requestedCount: 50,
+            chamberALiquid: "Chemfuel", chamberAStoredLiters: 5f, chamberBLiquid: null, chamberBStoredLiters: 0f);
+        AssertEqual(0, mismatch.TotalAdded, "Basic tank rejects different fluid");
+
+        TankAllocationPlan dualSecond = DualTankAllocator.PlanInsertion(
+            isDualTank: true, chambersLinked: false, totalCapacityLiters: 20f, capacityLimitFraction: 1f,
+            liquidDefName: "Milk", itemBaseMass: 0.045f, requestedCount: 300,
+            chamberALiquid: "Chemfuel", chamberAStoredLiters: 5f, chamberBLiquid: null, chamberBStoredLiters: 0f);
+        AssertEqual(0, dualSecond.AddToChamberA, "Dual independent keeps A for Chemfuel");
+        AssertEqual(222, dualSecond.AddToChamberB, "Dual independent fills B with 10L Milk");
+
+        TankAllocationPlan dualLinked = DualTankAllocator.PlanInsertion(
+            isDualTank: true, chambersLinked: true, totalCapacityLiters: 20f, capacityLimitFraction: 1f,
+            liquidDefName: "Chemfuel", itemBaseMass: 0.05f, requestedCount: 500,
+            chamberALiquid: "Chemfuel", chamberAStoredLiters: 5f, chamberBLiquid: null, chamberBStoredLiters: 0f);
+        AssertEqual(300, dualLinked.AddToChamberA, "Linked dual adds remaining 15L (300 Chemfuel)");
+        AssertEqual(0, dualLinked.AddToChamberB, "Linked dual consolidates in A");
+
+        TankAllocationPlan limited = DualTankAllocator.PlanInsertion(
+            isDualTank: false, chambersLinked: false, totalCapacityLiters: 10f, capacityLimitFraction: 0.5f,
+            liquidDefName: "Chemfuel", itemBaseMass: 0.05f, requestedCount: 200,
+            chamberALiquid: null, chamberAStoredLiters: 0f, chamberBLiquid: null, chamberBStoredLiters: 0f);
+        AssertEqual(100, limited.AddToChamberA, "Respects 50% capacity slider");
+    }
+
+    private static void TestKidneySurgeryRules()
+    {
+        KidneySurgeryDecision bothIntact = KidneySurgeryRules.EvaluateDualTankSurgery(true, true, KidneySide.Left, false);
+        AssertEqual(true, bothIntact.Allowed, "Both intact allowed");
+        AssertEqual(true, bothIntact.WillHarvestNaturalKidney, "Both intact harvests chosen kidney");
+
+        KidneySurgeryDecision missingSlot = KidneySurgeryRules.EvaluateDualTankSurgery(false, true, KidneySide.Left, false);
+        AssertEqual(true, missingSlot.Allowed, "Missing target kidney slot allowed");
+        AssertEqual(false, missingSlot.WillHarvestNaturalKidney, "Missing target does not harvest");
+
+        KidneySurgeryDecision lastKidney = KidneySurgeryRules.EvaluateDualTankSurgery(false, true, KidneySide.Right, false);
+        AssertEqual(false, lastKidney.Allowed, "Removing last remaining kidney blocked");
+
+        KidneySurgeryDecision duplicate = KidneySurgeryRules.EvaluateDualTankSurgery(true, true, KidneySide.Right, true);
+        AssertEqual(false, duplicate.Allowed, "Duplicate Dual Tank blocked");
     }
 }
