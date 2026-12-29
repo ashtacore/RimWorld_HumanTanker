@@ -206,21 +206,27 @@ public sealed class ITab_TankStorage : ITab
             : tank.TotalCapacityLiters;
         float stored;
         ThingDef? fluid;
-        ThingOwner<Thing> container;
         float fermentProg;
+        bool inspectBoth = !showSeparateChambers && tank.IsDualTank && chamberIndex == 0;
 
-        if (!showSeparateChambers && chamberIndex == 0)
+        if (inspectBoth)
         {
             stored = tank.StoredLiters;
             fluid = tank.ChamberALiquidDef ?? tank.ChamberBLiquidDef;
-            container = tank.ChamberA.Count > 0 ? tank.ChamberA : tank.ChamberB;
+            fermentProg = MathF.Max(
+                tank.ChamberA.Count > 0 ? tank.FermentationProgressA : 0f,
+                tank.ChamberB.Count > 0 ? tank.FermentationProgressB : 0f);
+        }
+        else if (!showSeparateChambers && chamberIndex == 0)
+        {
+            stored = tank.StoredLiters;
+            fluid = tank.ChamberALiquidDef ?? tank.ChamberBLiquidDef;
             fermentProg = tank.ChamberA.Count > 0 ? tank.FermentationProgressA : tank.FermentationProgressB;
         }
         else
         {
             stored = chamberIndex == 0 ? tank.StoredLitersA : tank.StoredLitersB;
             fluid = chamberIndex == 0 ? tank.ChamberALiquidDef : tank.ChamberBLiquidDef;
-            container = chamberIndex == 0 ? tank.ChamberA : tank.ChamberB;
             fermentProg = chamberIndex == 0 ? tank.FermentationProgressA : tank.FermentationProgressB;
         }
 
@@ -228,7 +234,7 @@ public sealed class ITab_TankStorage : ITab
             ? (chamberIndex == 0 ? "A" : "B")
             : "Tank";
         string fluidLabel = fluid != null ? fluid.LabelCap.ToString() : "Empty";
-        string statusSuffix = BuildStatusSuffix(tank, container, fluid, fermentProg);
+        string statusSuffix = BuildStatusSuffix(tank, chamberIndex, inspectBoth, fluid, fermentProg);
         float fillPct = cap > 0f ? Mathf.Clamp01(stored / cap) : 0f;
 
         Widgets.FillableBar(barRect, fillPct);
@@ -246,11 +252,12 @@ public sealed class ITab_TankStorage : ITab
 
     private static string BuildStatusSuffix(
         Hediff_HumanTank tank,
-        ThingOwner<Thing> container,
+        int chamberIndex,
+        bool inspectBoth,
         ThingDef? fluid,
         float fermentProgress)
     {
-        if (fluid == null || container.Count == 0)
+        if (fluid == null)
         {
             return string.Empty;
         }
@@ -260,26 +267,82 @@ public sealed class ITab_TankStorage : ITab
             return $" · Ferment {fermentProgress * 100f:F0}%";
         }
 
-        if (tank.HasRefrigeration)
+        bool hasPerishable = false;
+        bool anyRotting = false;
+        int minActiveRotTicks = int.MaxValue;
+
+        if (inspectBoth)
+        {
+            ScanContainerRot(tank.ChamberA, ref hasPerishable, ref anyRotting, ref minActiveRotTicks);
+            ScanContainerRot(tank.ChamberB, ref hasPerishable, ref anyRotting, ref minActiveRotTicks);
+        }
+        else
+        {
+            ThingOwner<Thing> container = chamberIndex == 0 ? tank.ChamberA : tank.ChamberB;
+            ScanContainerRot(container, ref hasPerishable, ref anyRotting, ref minActiveRotTicks);
+        }
+
+        if (!hasPerishable)
+        {
+            return string.Empty;
+        }
+
+        if (anyRotting)
+        {
+            return " · Rotting";
+        }
+
+        if (tank.HasRefrigeration || minActiveRotTicks >= 72000000)
         {
             return " · Frozen";
         }
 
-        int minRotTicks = int.MaxValue;
-        for (int i = 0; i < container.Count; i++)
+        if (minActiveRotTicks < int.MaxValue && minActiveRotTicks >= 0)
         {
-            CompRottable? rot = container[i]?.TryGetComp<CompRottable>();
-            if (rot != null && rot.TicksUntilRotAtCurrentTemp < minRotTicks)
-            {
-                minRotTicks = rot.TicksUntilRotAtCurrentTemp;
-            }
-        }
-
-        if (minRotTicks < int.MaxValue && minRotTicks >= 0)
-        {
-            return $" · Rots {minRotTicks.ToStringTicksToPeriod(allowSeconds: false, shortForm: true)}";
+            return $" · Rots {minActiveRotTicks.ToStringTicksToPeriod(allowSeconds: false, shortForm: true)}";
         }
 
         return string.Empty;
+    }
+
+    private static void ScanContainerRot(
+        ThingOwner<Thing> container,
+        ref bool hasPerishable,
+        ref bool anyRotting,
+        ref int minActiveRotTicks)
+    {
+        for (int i = 0; i < container.Count; i++)
+        {
+            Thing thing = container[i];
+            CompRottable? rot = thing?.TryGetComp<CompRottable>();
+            if (rot == null)
+            {
+                continue;
+            }
+
+            hasPerishable = true;
+            if (rot.Stage != RotStage.Fresh)
+            {
+                anyRotting = true;
+                continue;
+            }
+
+            float rotRate = GenTemperature.RotRateAtTemperature(Mathf.RoundToInt(thing!.AmbientTemperature));
+            if (rotRate < 0.001f)
+            {
+                if (minActiveRotTicks == int.MaxValue)
+                {
+                    minActiveRotTicks = 72000000;
+                }
+
+                continue;
+            }
+
+            int ticks = rot.TicksUntilRotAtCurrentTemp;
+            if (ticks < minActiveRotTicks)
+            {
+                minActiveRotTicks = ticks;
+            }
+        }
     }
 }
