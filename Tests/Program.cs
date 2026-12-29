@@ -26,6 +26,7 @@ internal static class Program
         Run("ChemfuelExplosionCalculator scales blast, compression bonus, shrapnel radius, and hit-part gating", TestChemfuelExplosion);
         Run("TankerWorkPriorityRules respects player work priority, forced orders, and starvation grace", TestTankerWorkPriorityRules);
         Run("PrisonerTankWorkRules gates prisoner tanker jobs on safety, health, and breaking state", TestPrisonerTankWorkRules);
+        Run("PipeNetTransferRules prevents VENP spoilage, excludes Feeder pump-back, and enforces cooldown hysteresis", TestPipeNetTransferRules);
 
         Console.WriteLine();
         Console.WriteLine($"HumanTanker.Tests: {_passed} passed, {_failed} failed.");
@@ -528,5 +529,51 @@ internal static class Program
         AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, true, false, false, false, false, true, true, true), "Medical-rest prisoner excluded");
         AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, true, false, false, false, false, false, false, true), "Sleeping prisoner excluded");
         AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, true, false, false, false, false, false, true, false), "No manipulation excluded");
+    }
+
+    private static void TestPipeNetTransferRules()
+    {
+        AssertEqual(true, PipeNetTransferRules.IsExcludedPumpBackBuilding("VNPE_NutrientPasteFeeder"), "Excludes VENP Feeder");
+        AssertEqual(false, PipeNetTransferRules.IsExcludedPumpBackBuilding("VNPE_NutrientPasteDripper"), "Allows VENP Dripper");
+
+        // Unrefrigerated tank blocked from passively pulling from refrigerated VENP net (prevents Grinder spoilage)
+        PipeTransferDecision blockedUnfridge = PipeNetTransferRules.PlanTransfer(
+            isCoolingDown: false, isExcludedPumpBackTarget: false, isRefrigeratedNet: true,
+            tankHasRefrigeration: false, tankAllowPullOverride: null, hasHigherPriorityImmediateDestination: false,
+            tankStoredUnitsOfNetFluid: 0, tankCanAddUnitsOfNetFluid: 20,
+            netLiveStored: 50f, netAvailableCapacity: 25f, tankPriority: 4);
+        AssertEqual(PipeTransferDirection.None, blockedUnfridge.Direction, "Unrefrigerated tank cannot passively pull from refrigerated VENP net");
+
+        // Refrigerated tank allowed to pull when tank priority > net implicit priority (2)
+        PipeTransferDecision allowedFridge = PipeNetTransferRules.PlanTransfer(
+            isCoolingDown: false, isExcludedPumpBackTarget: false, isRefrigeratedNet: true,
+            tankHasRefrigeration: true, tankAllowPullOverride: null, hasHigherPriorityImmediateDestination: false,
+            tankStoredUnitsOfNetFluid: 0, tankCanAddUnitsOfNetFluid: 20,
+            netLiveStored: 50f, netAvailableCapacity: 25f, tankPriority: 3);
+        AssertEqual(PipeTransferDirection.FillFromNet, allowedFridge.Direction, "Refrigerated tank fills from net");
+        AssertEqual(20, allowedFridge.UnitsToTransfer, "Transfers up to tank capacity");
+
+        // Tank with lower priority pumps paste back into Dripper/Tap/Vat (but NOT into Feeder)
+        PipeTransferDecision pumpDripper = PipeNetTransferRules.PlanTransfer(
+            isCoolingDown: false, isExcludedPumpBackTarget: false, isRefrigeratedNet: true,
+            tankHasRefrigeration: false, tankAllowPullOverride: null, hasHigherPriorityImmediateDestination: false,
+            tankStoredUnitsOfNetFluid: 15, tankCanAddUnitsOfNetFluid: 5,
+            netLiveStored: 10f, netAvailableCapacity: 40f, tankPriority: 1);
+        AssertEqual(PipeTransferDirection.PumpIntoNet, pumpDripper.Direction, "Lower-priority tank pumps into Dripper");
+        AssertEqual(15, pumpDripper.UnitsToTransfer, "Pumps all 15 stored units");
+
+        PipeTransferDecision blockedFeeder = PipeNetTransferRules.PlanTransfer(
+            isCoolingDown: false, isExcludedPumpBackTarget: true, isRefrigeratedNet: true,
+            tankHasRefrigeration: false, tankAllowPullOverride: null, hasHigherPriorityImmediateDestination: false,
+            tankStoredUnitsOfNetFluid: 15, tankCanAddUnitsOfNetFluid: 5,
+            netLiveStored: 10f, netAvailableCapacity: 40f, tankPriority: 1);
+        AssertEqual(PipeTransferDirection.None, blockedFeeder.Direction, "Blocks pump-back into VENP Feeder");
+
+        // Cooldown prevents fill/dispense thrashing
+        PipeNetCooldownTracker cooldown = new(900);
+        AssertEqual(false, cooldown.IsCoolingDown(1, 99, 1000), "Not cooling down initially");
+        cooldown.RecordTransfer(1, 99, 1000);
+        AssertEqual(true, cooldown.IsCoolingDown(1, 99, 1500), "Cooling down within 900 ticks");
+        AssertEqual(false, cooldown.IsCoolingDown(1, 99, 1900), "Expires at 900 ticks");
     }
 }

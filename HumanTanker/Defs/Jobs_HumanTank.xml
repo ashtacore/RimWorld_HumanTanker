@@ -28,6 +28,20 @@
     <allowOpportunisticPrefix>true</allowOpportunisticPrefix>
   </JobDef>
 
+  <JobDef>
+    <defName>HumanTanker_FillFromPipeNet</defName>
+    <driverClass>HumanTanker.Jobs.JobDriver_FillFromPipeNet</driverClass>
+    <reportString>filling liquid tank from TargetA.</reportString>
+    <allowOpportunisticPrefix>true</allowOpportunisticPrefix>
+  </JobDef>
+
+  <JobDef>
+    <defName>HumanTanker_PumpToPipeNet</defName>
+    <driverClass>HumanTanker.Jobs.JobDriver_PumpToPipeNet</driverClass>
+    <reportString>pumping liquid from tank into TargetA.</reportString>
+    <allowOpportunisticPrefix>true</allowOpportunisticPrefix>
+  </JobDef>
+
   <WorkTypeDef>
     <defName>HumanTanker_TankFill</defName>
     <labelShort>Tank fill</labelShort>
@@ -96,6 +110,19 @@
     <verb>draw liquid</verb>
     <gerund>drawing liquid</gerund>
     <priorityInType>16</priorityInType>
+    <requiredCapacities>
+      <li>Manipulation</li>
+    </requiredCapacities>
+  </WorkGiverDef>
+
+  <WorkGiverDef>
+    <defName>HumanTanker_WorkGiver_PipeTransfer</defName>
+    <label>transfer liquids with pipe network</label>
+    <giverClass>HumanTanker.Jobs.WorkGiver_PipeTransfer</giverClass>
+    <workType>Hauling</workType>
+    <verb>transfer liquid</verb>
+    <gerund>transferring liquid</gerund>
+    <priorityInType>19</priorityInType>
     <requiredCapacities>
       <li>Manipulation</li>
     </requiredCapacities>
