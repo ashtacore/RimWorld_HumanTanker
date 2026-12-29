@@ -23,6 +23,7 @@ internal static class Program
         Run("LiquidFilterRules identifies vanilla/modded liquids and enforces refrigerated PipeNet pull guard", TestLiquidFilterRules);
         Run("BulkHaulPlanner batches nearest stacks up to capacity and guards ingest/refuel durations", TestBulkHaulPlanner);
         Run("LivingVatRules enforces Emergency Vent and anti-thrash Living Vat draw guards", TestLivingVatRules);
+        Run("ChemfuelExplosionCalculator scales blast, compression bonus, shrapnel radius, and hit-part gating", TestChemfuelExplosion);
 
         Console.WriteLine();
         Console.WriteLine($"HumanTanker.Tests: {_passed} passed, {_failed} failed.");
@@ -460,5 +461,27 @@ internal static class Program
         AssertEqual(false, LivingVatRules.CanDrawFromLivingVat(false, true, false, true, false, 2, 4), "Skips hostile tanker");
         AssertEqual(false, LivingVatRules.CanDrawFromLivingVat(false, true, false, false, false, 3, 3), "Equal priority blocked to prevent thrashing");
         AssertEqual(false, LivingVatRules.CanDrawFromLivingVat(false, true, false, false, false, 4, 2), "Lower priority blocked to prevent thrashing");
+    }
+
+    private static void TestChemfuelExplosion()
+    {
+        TankSettingsModel settings = new();
+
+        AssertEqual(true, ChemfuelExplosionCalculator.ShouldDetonateOnHit(true, 50, true, true, false, false), "Bullet to stomach with chemfuel detonates");
+        AssertEqual(true, ChemfuelExplosionCalculator.ShouldDetonateOnHit(true, 50, true, false, true, true), "Bullet to Dual Tank kidney slot detonates");
+        AssertEqual(false, ChemfuelExplosionCalculator.ShouldDetonateOnHit(true, 50, true, false, false, true), "Non-dual tank kidney hit does not detonate");
+        AssertEqual(false, ChemfuelExplosionCalculator.ShouldDetonateOnHit(true, 0, true, true, false, false), "Empty chemfuel tank does not detonate");
+        AssertEqual(false, ChemfuelExplosionCalculator.ShouldDetonateOnHit(true, 50, false, true, false, false), "Non-projectile hit does not detonate");
+
+        ChemfuelExplosionSpec small = ChemfuelExplosionCalculator.ComputeExplosion(settings, 50, hasCompressionValve: false);
+        ChemfuelExplosionSpec large = ChemfuelExplosionCalculator.ComputeExplosion(settings, 200, hasCompressionValve: false);
+        ChemfuelExplosionSpec compressed = ChemfuelExplosionCalculator.ComputeExplosion(settings, 100, hasCompressionValve: true);
+        ChemfuelExplosionSpec uncompressed = ChemfuelExplosionCalculator.ComputeExplosion(settings, 100, hasCompressionValve: false);
+        ChemfuelExplosionSpec capped = ChemfuelExplosionCalculator.ComputeExplosion(settings, 2000, hasCompressionValve: true);
+
+        AssertEqual(true, large.FireRadius > small.FireRadius && large.FireDamage > small.FireDamage, "More chemfuel scales radius and damage");
+        AssertEqual(true, compressed.FireRadius > uncompressed.FireRadius && compressed.FireDamage > uncompressed.FireDamage, "Compression Valve amplifies blast");
+        AssertNear(settings.ChemfuelExplosionMaxRadius, capped.FireRadius, 0.001f, "Fire radius respects max cap");
+        AssertNear(large.FireRadius + settings.BoneShrapnelExtraRadius, large.ShrapnelRadius, 0.001f, "Bone shrapnel flies further than fireball");
     }
 }
