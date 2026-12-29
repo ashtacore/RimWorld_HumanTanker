@@ -10,6 +10,8 @@ namespace HumanTanker.Jobs;
 
 public sealed class WorkGiver_DrawFromVat : WorkGiver_Scanner
 {
+    private readonly record struct DrawCandidate(Pawn VatPawn, IntVec3 DestCell, ThingDef LiquidDef, int Count);
+
     public override PathEndMode PathEndMode => PathEndMode.Touch;
 
     public override IEnumerable<Thing> PotentialWorkThingsGlobal(Pawn pawn)
@@ -29,6 +31,15 @@ public sealed class WorkGiver_DrawFromVat : WorkGiver_Scanner
             }
         }
 
+        List<Pawn> slaves = map.mapPawns.SlavesOfColonySpawned;
+        for (int i = 0; i < slaves.Count; i++)
+        {
+            if (TankUtility.HasTank(slaves[i]))
+            {
+                yield return slaves[i];
+            }
+        }
+
         List<Pawn> prisoners = map.mapPawns.PrisonersOfColonySpawned;
         for (int i = 0; i < prisoners.Count; i++)
         {
@@ -41,17 +52,36 @@ public sealed class WorkGiver_DrawFromVat : WorkGiver_Scanner
 
     public override bool HasJobOnThing(Pawn pawn, Thing t, bool forced = false)
     {
-        return TryBuildJob(pawn, t, forced) != null;
+        return TryFindDrawCandidate(pawn, t, forced).HasValue;
     }
 
     public override Job? JobOnThing(Pawn pawn, Thing t, bool forced = false)
     {
-        return TryBuildJob(pawn, t, forced);
+        DrawCandidate? candidate = TryFindDrawCandidate(pawn, t, forced);
+        if (!candidate.HasValue)
+        {
+            return null;
+        }
+
+        Job job = JobMaker.MakeJob(HumanTankerJobDefOf.HumanTanker_DrawFromVat, candidate.Value.VatPawn, candidate.Value.DestCell);
+        job.thingDefToCarry = candidate.Value.LiquidDef;
+        job.count = candidate.Value.Count;
+        return job;
     }
 
-    private static Job? TryBuildJob(Pawn pawn, Thing t, bool forced)
+    private static DrawCandidate? TryFindDrawCandidate(Pawn pawn, Thing t, bool forced)
     {
-        if (t is not Pawn vatPawn || pawn.Map == null || !vatPawn.Spawned)
+        if (t is not Pawn vatPawn || pawn.Map == null || !vatPawn.Spawned || pawn == vatPawn || vatPawn.Dead)
+        {
+            return null;
+        }
+
+        if (vatPawn.HostileTo(pawn) || (!forced && vatPawn.IsForbidden(pawn)))
+        {
+            return null;
+        }
+
+        if (vatPawn.pather != null && vatPawn.pather.MovingNow)
         {
             return null;
         }
@@ -62,31 +92,30 @@ public sealed class WorkGiver_DrawFromVat : WorkGiver_Scanner
             return null;
         }
 
-        bool isMoving = vatPawn.pather != null && vatPawn.pather.MovingNow;
-        bool isHostile = vatPawn.HostileTo(pawn);
-
-        Job? job = TryFindDrawForChamber(pawn, vatPawn, vatTank, vatTank.ChamberA, vatTank.GetStoreSettingsForChamber(0), isMoving, isHostile, forced);
-        if (job != null)
+        if (!pawn.CanReserveAndReach(vatPawn, PathEndMode.Touch, Danger.Some, ignoreOtherReservations: forced))
         {
-            return job;
+            return null;
+        }
+
+        DrawCandidate? candidate = TryFindForChamber(pawn, vatPawn, vatTank.ChamberA, vatTank.GetStoreSettingsForChamber(0), forced);
+        if (candidate.HasValue)
+        {
+            return candidate;
         }
 
         if (vatTank.IsDualTank)
         {
-            return TryFindDrawForChamber(pawn, vatPawn, vatTank, vatTank.ChamberB, vatTank.GetStoreSettingsForChamber(1), isMoving, isHostile, forced);
+            return TryFindForChamber(pawn, vatPawn, vatTank.ChamberB, vatTank.GetStoreSettingsForChamber(1), forced);
         }
 
         return null;
     }
 
-    private static Job? TryFindDrawForChamber(
+    private static DrawCandidate? TryFindForChamber(
         Pawn pawn,
         Pawn vatPawn,
-        Hediff_HumanTank vatTank,
         ThingOwner<Thing> chamber,
         StorageSettings chamberSettings,
-        bool isMoving,
-        bool isHostile,
         bool forced)
     {
         if (chamber.Count == 0)
@@ -96,6 +125,12 @@ public sealed class WorkGiver_DrawFromVat : WorkGiver_Scanner
 
         Thing sample = chamber[0];
         if (sample == null || sample.Destroyed)
+        {
+            return null;
+        }
+
+        int carrySpace = pawn.carryTracker.AvailableStackSpace(sample.def);
+        if (carrySpace <= 0)
         {
             return null;
         }
@@ -125,34 +160,44 @@ public sealed class WorkGiver_DrawFromVat : WorkGiver_Scanner
         int destPriority = destGroup != null ? (int)destGroup.Settings.Priority : (int)StoragePriority.Unstored;
 
         if (!LivingVatRules.CanDrawFromLivingVat(
-                samePawn: pawn == vatPawn,
+                samePawn: false,
                 sourceHasTank: true,
-                sourceIsDead: vatPawn.Dead,
-                sourceIsHostile: isHostile,
-                sourceIsActivelyMoving: isMoving,
+                sourceIsDead: false,
+                sourceIsHostile: false,
+                sourceIsActivelyMoving: false,
                 sourcePriority: (int)sourcePriority,
                 destinationPriority: destPriority))
         {
             return null;
         }
 
-        if (!pawn.CanReserveAndReach(vatPawn, PathEndMode.Touch, Danger.Some, ignoreOtherReservations: forced)
-            || !pawn.CanReserveAndReach(destCell, PathEndMode.ClosestTouch, Danger.Some, ignoreOtherReservations: forced))
+        if (!pawn.CanReserveAndReach(destCell, PathEndMode.ClosestTouch, Danger.Some, ignoreOtherReservations: forced))
         {
             return null;
         }
 
+        int chamberStored = CountDefInOwner(chamber, sample.def);
         int cellSpace = destCell.GetItemStackSpaceLeftFor(pawn.Map, sample.def);
-        int carrySpace = pawn.carryTracker.MaxStackSpaceEver(sample.def);
-        int count = Math.Min(Math.Min(vatTank.CountStored(sample.def), cellSpace), carrySpace);
+        int count = Math.Min(Math.Min(chamberStored, cellSpace), carrySpace);
         if (count <= 0)
         {
             return null;
         }
 
-        Job job = JobMaker.MakeJob(HumanTankerJobDefOf.HumanTanker_DrawFromVat, vatPawn, destCell);
-        job.thingDefToCarry = sample.def;
-        job.count = count;
-        return job;
+        return new DrawCandidate(vatPawn, destCell, sample.def, count);
+    }
+
+    private static int CountDefInOwner(ThingOwner<Thing> chamber, ThingDef def)
+    {
+        int total = 0;
+        for (int i = 0; i < chamber.Count; i++)
+        {
+            if (chamber[i] != null && !chamber[i].Destroyed && chamber[i].def == def)
+            {
+                total += chamber[i].stackCount;
+            }
+        }
+
+        return total;
     }
 }

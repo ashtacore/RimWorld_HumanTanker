@@ -292,6 +292,77 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
         return false;
     }
 
+    public int CountExtractableForPriority(ThingDef? def, StoragePriority destinationPriority)
+    {
+        if (def == null)
+        {
+            return 0;
+        }
+
+        int total = 0;
+        if (GetChamberEffectivePriority(0, def) < destinationPriority)
+        {
+            total += CountDefInChamber(_chamberA, def);
+        }
+
+        if (IsDualTank && GetChamberEffectivePriority(1, def) < destinationPriority)
+        {
+            total += CountDefInChamber(_chamberB, def);
+        }
+
+        return total;
+    }
+
+    public bool TryExtractLiquidForDestinationPriority(
+        ThingDef def,
+        int count,
+        StoragePriority destinationPriority,
+        out Thing? extracted)
+    {
+        extracted = null;
+        if (def == null || count <= 0)
+        {
+            return false;
+        }
+
+        StoragePriority prioA = GetChamberEffectivePriority(0, def);
+        bool canA = prioA < destinationPriority && CountDefInChamber(_chamberA, def) > 0;
+
+        if (!IsDualTank)
+        {
+            return canA && TryExtractFromChamber(_chamberA, def, count, out extracted);
+        }
+
+        StoragePriority prioB = GetChamberEffectivePriority(1, def);
+        bool canB = prioB < destinationPriority && CountDefInChamber(_chamberB, def) > 0;
+
+        if (canA && canB)
+        {
+            // Drain the lower-priority (or disallowed) chamber first to avoid thrashing
+            return prioB < prioA
+                ? TryExtractFromChamber(_chamberB, def, count, out extracted)
+                : TryExtractFromChamber(_chamberA, def, count, out extracted);
+        }
+
+        if (canA)
+        {
+            return TryExtractFromChamber(_chamberA, def, count, out extracted);
+        }
+
+        if (canB)
+        {
+            return TryExtractFromChamber(_chamberB, def, count, out extracted);
+        }
+
+        return false;
+    }
+
+    private StoragePriority GetChamberEffectivePriority(int chamberIndex, ThingDef def)
+    {
+        StorageSettings settings = GetStoreSettingsForChamber(chamberIndex);
+        return settings.AllowedToAccept(def) ? settings.Priority : StoragePriority.Unstored;
+    }
+
     private static bool TryExtractFromChamber(ThingOwner<Thing> chamber, ThingDef def, int count, out Thing? extracted)
     {
         extracted = null;
@@ -436,35 +507,42 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
 
     public void DrainAllToMap()
     {
-        VentChamber(VentTarget.Both, spawnFuelFilth: false);
+        VentChamber(VentTarget.Both, spawnFuelFilth: false, allowDestroyIfUnspawned: true);
     }
 
-    public void VentChamber(VentTarget target, bool spawnFuelFilth = true)
+    public void VentChamber(VentTarget target, bool spawnFuelFilth = true, bool allowDestroyIfUnspawned = false)
     {
         Map? map = pawn?.MapHeld;
         IntVec3 pos = pawn?.PositionHeld ?? IntVec3.Invalid;
+        if ((map == null || !pos.IsValid) && !allowDestroyIfUnspawned)
+        {
+            return;
+        }
+
         bool ventedChemfuel = false;
 
         if (target is VentTarget.ChamberA or VentTarget.Both)
         {
-            if (ChamberALiquidDef != null && string.Equals(ChamberALiquidDef.defName, "Chemfuel", StringComparison.Ordinal))
-            {
-                ventedChemfuel = true;
-            }
-
+            bool wasChemfuelA = ChamberALiquidDef != null && string.Equals(ChamberALiquidDef.defName, "Chemfuel", StringComparison.Ordinal);
+            int beforeA = _chamberA.Count;
             DropOrClearChamber(_chamberA, map, pos);
-            _fermentationProgressA = 0f;
+            if (_chamberA.Count < beforeA)
+            {
+                if (wasChemfuelA) ventedChemfuel = true;
+                if (_chamberA.Count == 0) _fermentationProgressA = 0f;
+            }
         }
 
         if (target is VentTarget.ChamberB or VentTarget.Both)
         {
-            if (ChamberBLiquidDef != null && string.Equals(ChamberBLiquidDef.defName, "Chemfuel", StringComparison.Ordinal))
-            {
-                ventedChemfuel = true;
-            }
-
+            bool wasChemfuelB = ChamberBLiquidDef != null && string.Equals(ChamberBLiquidDef.defName, "Chemfuel", StringComparison.Ordinal);
+            int beforeB = _chamberB.Count;
             DropOrClearChamber(_chamberB, map, pos);
-            _fermentationProgressB = 0f;
+            if (_chamberB.Count < beforeB)
+            {
+                if (wasChemfuelB) ventedChemfuel = true;
+                if (_chamberB.Count == 0) _fermentationProgressB = 0f;
+            }
         }
 
         if (spawnFuelFilth && ventedChemfuel && map != null && pos.IsValid)
@@ -489,6 +567,22 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
         }
     }
 
+    private bool CanEmergencyVentNow()
+    {
+        if (pawn == null)
+        {
+            return false;
+        }
+
+        bool securePlayerControl = pawn.IsColonistPlayerControlled
+            || (pawn.IsPrisonerOfColony
+                && !PrisonBreakUtility.IsPrisonBreaking(pawn)
+                && !pawn.InMentalState
+                && !pawn.HostileTo(Faction.OfPlayer));
+
+        return LivingVatRules.CanEmergencyVent(securePlayerControl, pawn.Dead, pawn.Spawned, StoredLiters > 0f);
+    }
+
     public override IEnumerable<Gizmo> GetGizmos()
     {
         foreach (Gizmo g in base.GetGizmos())
@@ -496,16 +590,7 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
             yield return g;
         }
 
-        if (pawn == null)
-        {
-            yield break;
-        }
-
-        bool playerControlledOrPrisoner = pawn.IsColonistPlayerControlled
-            || pawn.IsSlaveOfColony
-            || pawn.IsPrisonerOfColony;
-
-        if (!LivingVatRules.CanEmergencyVent(playerControlledOrPrisoner, pawn.Dead, pawn.Spawned, StoredLiters > 0f))
+        if (!CanEmergencyVentNow())
         {
             yield break;
         }
@@ -517,15 +602,30 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
             icon = TexButton.Drop,
             action = () =>
             {
+                if (!CanEmergencyVentNow())
+                {
+                    return;
+                }
+
                 bool hasA = _chamberA.Count > 0;
                 bool hasB = IsDualTank && _chamberB.Count > 0;
-                if (IsDualTank && !ChambersLinked && hasA && hasB)
+                bool separateFluids = hasA && hasB && (!ChambersLinked || ChamberALiquidDef != ChamberBLiquidDef);
+                if (IsDualTank && separateFluids)
                 {
                     List<FloatMenuOption> options =
                     [
-                        new FloatMenuOption($"Vent Chamber A ({ChamberALiquidDef?.LabelCap ?? "Empty"})", () => VentChamber(VentTarget.ChamberA)),
-                        new FloatMenuOption($"Vent Chamber B ({ChamberBLiquidDef?.LabelCap ?? "Empty"})", () => VentChamber(VentTarget.ChamberB)),
-                        new FloatMenuOption("Vent both chambers", () => VentChamber(VentTarget.Both))
+                        new FloatMenuOption($"Vent Chamber A ({ChamberALiquidDef?.LabelCap ?? "Empty"})", () =>
+                        {
+                            if (CanEmergencyVentNow()) VentChamber(VentTarget.ChamberA);
+                        }),
+                        new FloatMenuOption($"Vent Chamber B ({ChamberBLiquidDef?.LabelCap ?? "Empty"})", () =>
+                        {
+                            if (CanEmergencyVentNow()) VentChamber(VentTarget.ChamberB);
+                        }),
+                        new FloatMenuOption("Vent both chambers", () =>
+                        {
+                            if (CanEmergencyVentNow()) VentChamber(VentTarget.Both);
+                        })
                     ];
                     Find.WindowStack.Add(new FloatMenu(options));
                 }
