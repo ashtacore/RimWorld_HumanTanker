@@ -1,0 +1,109 @@
+using System;
+using System.Collections.Generic;
+using HumanTanker.Core;
+using HumanTanker.Implants;
+using RimWorld;
+using Verse;
+using Verse.AI;
+
+namespace HumanTanker.Jobs;
+
+public sealed class JobDriver_DispenseTank : JobDriver
+{
+    public override bool TryMakePreToilReservations(bool errorOnFailed)
+    {
+        return pawn.Reserve(TargetA, job, 1, -1, null, errorOnFailed);
+    }
+
+    protected override IEnumerable<Toil> MakeNewToils()
+    {
+        this.FailOn(() => TankUtility.TryGetTank(pawn) == null);
+        this.FailOn(() => !TargetA.Cell.IsValid || pawn.Map == null);
+
+        yield return Toils_Goto.GotoCell(TargetIndex.A, PathEndMode.ClosestTouch);
+
+        Toil waitDispense = ToilMaker.MakeToil("WaitDispenseFromTank");
+        waitDispense.defaultCompleteMode = ToilCompleteMode.Delay;
+        waitDispense.defaultDuration = BulkHaulPlanner.MinTransferTicks;
+        waitDispense.initAction = () =>
+        {
+            Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
+            ThingDef? targetDef = job.thingDefToCarry ?? tank?.GetFirstDispenseCandidateDef(pawn.Map, TargetA.Cell);
+            if (tank == null || targetDef == null)
+            {
+                EndJobWith(JobCondition.Incompletable);
+                return;
+            }
+
+            int available = ComputeDispenseCount(tank, targetDef, pawn.Map, TargetA.Cell, job.count);
+            if (available <= 0)
+            {
+                EndJobWith(JobCondition.Incompletable);
+                return;
+            }
+
+            float liters = available * TankMath.ComputeUnitLiters(targetDef.BaseMass);
+            int duration = BulkHaulPlanner.ComputeTransferDurationTicks(liters, isPlumbingSourceOrDest: false);
+            waitDispense.defaultDuration = duration;
+            ticksLeftThisToil = duration;
+        };
+        waitDispense.WithProgressBarToilDelay(TargetIndex.A);
+
+        Toil applyDispense = ToilMaker.MakeToil("ApplyDispenseFromTank");
+        applyDispense.defaultCompleteMode = ToilCompleteMode.Instant;
+        applyDispense.initAction = () =>
+        {
+            Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
+            Map? map = pawn.Map;
+            if (tank == null || map == null)
+            {
+                return;
+            }
+
+            ThingDef? targetDef = job.thingDefToCarry ?? tank.GetFirstDispenseCandidateDef(map, TargetA.Cell);
+            if (targetDef == null)
+            {
+                return;
+            }
+
+            int remaining = ComputeDispenseCount(tank, targetDef, map, TargetA.Cell, job.count);
+            while (remaining > 0)
+            {
+                int batch = Math.Min(remaining, targetDef.stackLimit);
+                if (!tank.TryExtractLiquid(targetDef, batch, out Thing? extracted) || extracted == null)
+                {
+                    break;
+                }
+
+                int extractedCount = extracted.stackCount;
+                if (!GenPlace.TryPlaceThing(extracted, TargetA.Cell, map, ThingPlaceMode.Direct))
+                {
+                    if (tank.TryAddLiquid(extracted) < extractedCount && !extracted.Destroyed && extracted.stackCount > 0 && extracted.holdingOwner == null)
+                    {
+                        GenPlace.TryPlaceThing(extracted, pawn.Position, map, ThingPlaceMode.Near);
+                    }
+
+                    break;
+                }
+
+                remaining -= extractedCount;
+            }
+        };
+
+        yield return waitDispense;
+        yield return applyDispense;
+    }
+
+    private static int ComputeDispenseCount(Hediff_HumanTank tank, ThingDef def, Map map, IntVec3 cell, int jobCount)
+    {
+        int stored = tank.CountStored(def);
+        if (stored <= 0)
+        {
+            return 0;
+        }
+
+        int cap = jobCount > 0 ? Math.Min(stored, jobCount) : stored;
+        int cellSpace = cell.GetItemStackSpaceLeftFor(map, def);
+        return Math.Min(cap, Math.Max(0, cellSpace));
+    }
+}

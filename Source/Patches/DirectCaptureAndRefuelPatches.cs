@@ -1,0 +1,255 @@
+using System;
+using System.Collections.Generic;
+using HarmonyLib;
+using HumanTanker.Core;
+using HumanTanker.Implants;
+using HumanTanker.Jobs;
+using RimWorld;
+using Verse;
+using Verse.AI;
+
+namespace HumanTanker.Patches;
+
+internal static class DirectCaptureContext
+{
+    [ThreadStatic]
+    private static Pawn? _activePawn;
+
+    [ThreadStatic]
+    private static bool _suppressNestedGenPlace;
+
+    public static Pawn? ActivePawn => _suppressNestedGenPlace ? null : _activePawn;
+
+    public static IDisposable Enter(Pawn pawn) => new Scope(pawn);
+
+    public static IDisposable SuppressNested() => new SuppressScope();
+
+    private sealed class Scope : IDisposable
+    {
+        private readonly Pawn? _previous;
+        private bool _disposed;
+
+        public Scope(Pawn pawn)
+        {
+            _previous = _activePawn;
+            _activePawn = pawn;
+        }
+
+        public void Dispose()
+        {
+            if (!_disposed)
+            {
+                _disposed = true;
+                _activePawn = _previous;
+            }
+        }
+    }
+
+    private sealed class SuppressScope : IDisposable
+    {
+        private readonly bool _previous;
+        private bool _disposed;
+
+        public SuppressScope()
+        {
+            _previous = _suppressNestedGenPlace;
+            _suppressNestedGenPlace = true;
+        }
+
+        public void Dispose()
+        {
+            if (!_disposed)
+            {
+                _disposed = true;
+                _suppressNestedGenPlace = _previous;
+            }
+        }
+    }
+}
+
+[HarmonyPatch(typeof(GenRecipe), nameof(GenRecipe.MakeRecipeProducts))]
+public static class Patch_GenRecipe_MakeRecipeProducts_DirectCapture
+{
+    public static IEnumerable<Thing> Postfix(IEnumerable<Thing> __result, Pawn worker)
+    {
+        Hediff_HumanTank? tank = TankUtility.TryGetTank(worker);
+        bool isIngest = worker?.CurJobDef == JobDefOf.Ingest;
+
+        foreach (Thing product in __result)
+        {
+            if (product == null)
+            {
+                continue;
+            }
+
+            if (!product.Destroyed && tank != null
+                && BulkHaulPlanner.ShouldInterceptDirectCapture(
+                    hasTank: true,
+                    isIngestJob: isIngest,
+                    liquidAllowedByTank: tank.AllowsLiquid(product.def),
+                    remainingCapacityLiters: tank.RemainingEffectiveCapacityLiters))
+            {
+                int originalCount = product.stackCount;
+                int added = tank.TryAddLiquid(product);
+                if (added >= originalCount || product.Destroyed || product.stackCount <= 0 || product.holdingOwner != null)
+                {
+                    continue;
+                }
+            }
+
+            yield return product;
+        }
+    }
+}
+
+[HarmonyPatch(typeof(CompHasGatherableBodyResource), nameof(CompHasGatherableBodyResource.Gathered), typeof(Pawn))]
+public static class Patch_CompMilkable_Gathered_DirectCapture
+{
+    public static void Prefix(CompHasGatherableBodyResource __instance, Pawn doer, out IDisposable? __state)
+    {
+        __state = null;
+        if (__instance is not CompMilkable || doer == null)
+        {
+            return;
+        }
+
+        if (TankUtility.HasTank(doer))
+        {
+            __state = DirectCaptureContext.Enter(doer);
+        }
+    }
+
+    public static void Finalizer(IDisposable? __state)
+    {
+        __state?.Dispose();
+    }
+}
+
+[HarmonyPatch(typeof(GenPlace), nameof(GenPlace.TryPlaceThing),
+    typeof(Thing), typeof(IntVec3), typeof(Map), typeof(ThingPlaceMode),
+    typeof(Action<Thing, int>), typeof(Predicate<IntVec3>), typeof(Rot4?), typeof(int))]
+public static class Patch_GenPlace_DirectCaptureIntercept
+{
+    public static bool Prefix(Thing thing, ref bool __result)
+    {
+        Pawn? pawn = DirectCaptureContext.ActivePawn;
+        if (pawn == null || thing == null || thing.Destroyed)
+        {
+            return true;
+        }
+
+        Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
+        bool isIngest = pawn.CurJobDef == JobDefOf.Ingest;
+        if (tank == null || !BulkHaulPlanner.ShouldInterceptDirectCapture(
+                hasTank: true,
+                isIngestJob: isIngest,
+                liquidAllowedByTank: tank.AllowsLiquid(thing.def),
+                remainingCapacityLiters: tank.RemainingEffectiveCapacityLiters))
+        {
+            return true;
+        }
+
+        int originalCount = thing.stackCount;
+        int added;
+        using (DirectCaptureContext.SuppressNested())
+        {
+            added = tank.TryAddLiquid(thing);
+        }
+
+        if (added >= originalCount || thing.Destroyed || thing.stackCount <= 0 || thing.holdingOwner != null)
+        {
+            __result = true;
+            return false;
+        }
+
+        return true;
+    }
+}
+
+[HarmonyPatch(typeof(RefuelWorkGiverUtility), nameof(RefuelWorkGiverUtility.CanRefuel), typeof(Pawn), typeof(Thing), typeof(bool))]
+public static class Patch_RefuelWorkGiverUtility_CanRefuel
+{
+    public static void Postfix(Pawn pawn, Thing t, bool forced, ref bool __result, bool __runOriginal)
+    {
+        if (!__runOriginal || __result || pawn == null || t == null)
+        {
+            return;
+        }
+
+        if (CanRefuelFromTank(pawn, t, forced))
+        {
+            __result = true;
+        }
+    }
+
+    internal static bool CanRefuelFromTank(Pawn pawn, Thing t, bool forced)
+    {
+        CompRefuelable? comp = t.TryGetComp<CompRefuelable>();
+        if (comp == null || comp.IsFull || t.Fogged() || t.IsForbidden(pawn))
+        {
+            return false;
+        }
+
+        if (t.Faction != pawn.Faction)
+        {
+            return false;
+        }
+
+        if (!forced && (!comp.allowAutoRefuel || !comp.ShouldAutoRefuelNow))
+        {
+            return false;
+        }
+
+        if (!comp.Props.allowRefuelIfNotEmpty && comp.FuelPercentOfMax > 0f)
+        {
+            return false;
+        }
+
+        if (t.TryGetComp<CompInteractable>() is { Props.cooldownPreventsRefuel: true, OnCooldown: true })
+        {
+            return false;
+        }
+
+        Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
+        if (tank == null)
+        {
+            return false;
+        }
+
+        ThingDef? matchingFuel = tank.FindFirstMatchingFuelDef(comp.Props.fuelFilter);
+        if (matchingFuel == null)
+        {
+            return false;
+        }
+
+        int needed = comp.GetFuelCountToFullyRefuel();
+        int stored = tank.CountStored(matchingFuel);
+        if (stored <= 0 || (comp.Props.atomicFueling && stored < needed))
+        {
+            return false;
+        }
+
+        return pawn.CanReserveAndReach(t, PathEndMode.Touch, Danger.Some, ignoreOtherReservations: forced);
+    }
+}
+
+[HarmonyPatch(typeof(RefuelWorkGiverUtility), nameof(RefuelWorkGiverUtility.RefuelJob),
+    typeof(Pawn), typeof(Thing), typeof(bool), typeof(JobDef), typeof(JobDef))]
+public static class Patch_RefuelWorkGiverUtility_RefuelJob
+{
+    public static bool Prefix(Pawn pawn, Thing t, bool forced, ref Job? __result)
+    {
+        if (pawn == null || t == null)
+        {
+            return true;
+        }
+
+        if (!Patch_RefuelWorkGiverUtility_CanRefuel.CanRefuelFromTank(pawn, t, forced))
+        {
+            return true;
+        }
+
+        __result = JobMaker.MakeJob(HumanTankerJobDefOf.HumanTanker_RefuelFromTank, t);
+        return false;
+    }
+}

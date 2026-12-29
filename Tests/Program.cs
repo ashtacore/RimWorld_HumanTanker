@@ -21,6 +21,7 @@ internal static class Program
         Run("KidneySurgeryRules allows missing slot, harvests intact, and blocks zero-kidney", TestKidneySurgeryRules);
         Run("TankAttachmentLogic enforces install eligibility, Auto-Feed trigger, Refrigeration shift, and Fermentation", TestTankAttachmentLogic);
         Run("LiquidFilterRules identifies vanilla/modded liquids and enforces refrigerated PipeNet pull guard", TestLiquidFilterRules);
+        Run("BulkHaulPlanner batches nearest stacks up to capacity and guards ingest/refuel durations", TestBulkHaulPlanner);
 
         Console.WriteLine();
         Console.WriteLine($"HumanTanker.Tests: {_passed} passed, {_failed} failed.");
@@ -302,6 +303,24 @@ internal static class Program
         AssertEqual(0, unlinkedCapTotal.AddToChamberA, "Unlinked cap keeps A");
         AssertEqual(80, unlinkedCapTotal.AddToChamberB, "Unlinked cap limits B to remaining 4L (80 units)");
 
+        // Unlinked dual tank respects per-chamber filter (routes Milk to empty B when A disallows Milk)
+        TankAllocationPlan splitFilter = DualTankAllocator.PlanInsertion(
+            isDualTank: true, chambersLinked: false, totalCapacityLiters: 20f, capacityLimitFraction: 1f,
+            liquidDefName: "Milk", itemBaseMass: 0.045f, requestedCount: 100,
+            chamberALiquid: null, chamberAStoredLiters: 0f, chamberBLiquid: null, chamberBStoredLiters: 0f,
+            chamberAAllowed: false, chamberBAllowed: true, preferChamberBWhenBothEmpty: false);
+        AssertEqual(0, splitFilter.AddToChamberA, "Respects Chamber A filter disallowing Milk");
+        AssertEqual(100, splitFilter.AddToChamberB, "Routes Milk into allowed empty Chamber B");
+
+        // Unlinked dual tank with both empty & both allowed respects higher-priority Chamber B preference
+        TankAllocationPlan preferB = DualTankAllocator.PlanInsertion(
+            isDualTank: true, chambersLinked: false, totalCapacityLiters: 20f, capacityLimitFraction: 1f,
+            liquidDefName: "Milk", itemBaseMass: 0.045f, requestedCount: 100,
+            chamberALiquid: null, chamberAStoredLiters: 0f, chamberBLiquid: null, chamberBStoredLiters: 0f,
+            chamberAAllowed: true, chamberBAllowed: true, preferChamberBWhenBothEmpty: true);
+        AssertEqual(0, preferB.AddToChamberA, "Skips lower-priority empty Chamber A");
+        AssertEqual(100, preferB.AddToChamberB, "Routes to higher-priority empty Chamber B");
+
         TankAllocationPlan limited = DualTankAllocator.PlanInsertion(
             isDualTank: false, chambersLinked: false, totalCapacityLiters: 10f, capacityLimitFraction: 0.5f,
             liquidDefName: "Chemfuel", itemBaseMass: 0.05f, requestedCount: 200,
@@ -396,5 +415,31 @@ internal static class Program
         AssertEqual(false, LiquidFilterRules.CanPullFromRefrigeratedPipeNet(true, false, false), "Refrigerated tank respects explicit OFF override");
         AssertEqual(true, LiquidFilterRules.CanPullFromRefrigeratedPipeNet(false, true, false), "Unrefrigerated tank respects explicit ON override");
         AssertEqual(true, LiquidFilterRules.CanPullFromRefrigeratedPipeNet(false, false, true), "On-demand immediate dispense allows pull");
+    }
+
+    private static void TestBulkHaulPlanner()
+    {
+        AssertEqual(false, BulkHaulPlanner.ShouldInterceptDirectCapture(true, isIngestJob: true, true, 10f), "Never intercepts eating");
+        AssertEqual(true, BulkHaulPlanner.ShouldInterceptDirectCapture(true, isIngestJob: false, true, 10f), "Captures allowed liquid");
+        AssertEqual(false, BulkHaulPlanner.ShouldInterceptDirectCapture(true, isIngestJob: false, true, 0f), "Skips when full");
+
+        int floorTicks = BulkHaulPlanner.ComputeTransferDurationTicks(10f, isPlumbingSourceOrDest: false);
+        int pipeTicks = BulkHaulPlanner.ComputeTransferDurationTicks(10f, isPlumbingSourceOrDest: true);
+        AssertEqual(true, pipeTicks < floorTicks, "Plumbing transfer faster than floor transfer");
+
+        int fastRefuel = BulkHaulPlanner.ComputeRefuelDurationTicks(240, 1.75f);
+        AssertEqual(true, fastRefuel < 240 && fastRefuel >= 15, "Refuel from tank faster than vanilla");
+
+        // 10L remaining, three Chemfuel stacks (7.5L each): picks two nearest to fill capacity
+        List<HaulSourceCandidate> candidates =
+        [
+            new(0, 100f, 0.05f, 150),
+            new(1, 9f, 0.05f, 150),
+            new(2, 25f, 0.05f, 150)
+        ];
+        List<int> picked = BulkHaulPlanner.PlanBulkHaulIndices(10f, candidates);
+        AssertEqual(2, picked.Count, "Picks 2 stacks to fill 10L");
+        AssertEqual(1, picked[0], "Nearest stack first");
+        AssertEqual(2, picked[1], "Second nearest stack next");
     }
 }
