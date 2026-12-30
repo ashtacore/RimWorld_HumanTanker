@@ -140,6 +140,7 @@ public sealed class JobDriver_FillFromPipeNet : JobDriver
                 int stackSize = Math.Min(remaining, handle.LiquidDef.stackLimit);
                 Thing item = ThingMaker.MakeThing(handle.LiquidDef);
                 item.stackCount = stackSize;
+                handle.CopyNetIngredientsTo(item);
                 int added = tank.TryAddLiquid(item);
                 if (added < stackSize)
                 {
@@ -160,13 +161,20 @@ public sealed class JobDriver_FillFromPipeNet : JobDriver
             if (unabsorbedTotal > 0)
             {
                 float returned = handle.TryAddToNet(unabsorbedTotal);
-                int returnedUnits = (int)MathF.Floor(returned + 0.0001f);
+                int returnedUnits = Math.Min(unabsorbedTotal, (int)MathF.Floor(returned + 0.0001f));
+                float fractionalReturnedExcess = returned - returnedUnits;
+                if (fractionalReturnedExcess > 0.0001f)
+                {
+                    handle.TryDrawFromNet(fractionalReturnedExcess);
+                }
+
                 int stillLeft = Math.Max(0, unabsorbedTotal - returnedUnits);
                 while (stillLeft > 0 && pawn.Map != null)
                 {
                     int dropBatch = Math.Min(stillLeft, handle.LiquidDef.stackLimit);
                     Thing drop = ThingMaker.MakeThing(handle.LiquidDef);
                     drop.stackCount = dropBatch;
+                    handle.CopyNetIngredientsTo(drop);
                     GenPlace.TryPlaceThing(drop, pawn.Position, pawn.Map, ThingPlaceMode.Near);
                     stillLeft -= dropBatch;
                 }
@@ -214,7 +222,9 @@ public sealed class JobDriver_PumpToPipeNet : JobDriver
             }
 
             StoragePriority netPriority = (StoragePriority)PipeNetTransferRules.DefaultPipeNetImplicitPriority;
-            int stored = tank.CountExtractableForPriority(handle.LiquidDef, netPriority);
+            int stored = job.playerForced
+                ? tank.CountStored(handle.LiquidDef)
+                : tank.CountExtractableForPriority(handle.LiquidDef, netPriority);
             int netFree = (int)MathF.Floor(handle.GetAvailableCapacity());
             int transfer = Math.Min(job.count > 0 ? Math.Min(job.count, stored) : stored, netFree);
             if (transfer <= 0)
@@ -246,7 +256,9 @@ public sealed class JobDriver_PumpToPipeNet : JobDriver
             }
 
             StoragePriority netPriority = (StoragePriority)PipeNetTransferRules.DefaultPipeNetImplicitPriority;
-            int stored = tank.CountExtractableForPriority(handle.LiquidDef, netPriority);
+            int stored = job.playerForced
+                ? tank.CountStored(handle.LiquidDef)
+                : tank.CountExtractableForPriority(handle.LiquidDef, netPriority);
             int netFree = (int)MathF.Floor(handle.GetAvailableCapacity());
             int toPump = Math.Min(job.count > 0 ? Math.Min(job.count, stored) : stored, netFree);
             if (toPump <= 0)
@@ -261,7 +273,13 @@ public sealed class JobDriver_PumpToPipeNet : JobDriver
             int remaining = toPump;
             while (remaining > 0)
             {
-                if (!tank.TryExtractLiquidForDestinationPriority(handle.LiquidDef, remaining, netPriority, out Thing? extracted) || extracted == null)
+                bool got = tank.TryExtractLiquidForDestinationPriority(handle.LiquidDef, remaining, netPriority, out Thing? extracted);
+                if ((!got || extracted == null) && job.playerForced)
+                {
+                    got = tank.TryExtractLiquid(handle.LiquidDef, remaining, out extracted);
+                }
+
+                if (!got || extracted == null)
                 {
                     break;
                 }
@@ -289,6 +307,11 @@ public sealed class JobDriver_PumpToPipeNet : JobDriver
             for (int i = 0; i < extractedStacks.Count; i++)
             {
                 Thing stack = extractedStacks[i];
+                if (toConsume > 0)
+                {
+                    handle.CopyThingIngredientsToNet(stack);
+                }
+
                 if (toConsume >= stack.stackCount)
                 {
                     toConsume -= stack.stackCount;
@@ -303,7 +326,7 @@ public sealed class JobDriver_PumpToPipeNet : JobDriver
                     }
 
                     tank.TryAddLiquid(stack);
-                    if (!stack.Destroyed && stack.stackCount > 0 && stack.holdingOwner == null && pawn.Map != null)
+                    if (!stack.Destroyed && !stack.Spawned && stack.stackCount > 0 && stack.holdingOwner == null && pawn.Map != null)
                     {
                         GenPlace.TryPlaceThing(stack, pawn.Position, pawn.Map, ThingPlaceMode.Near);
                     }

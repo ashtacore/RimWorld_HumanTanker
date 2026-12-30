@@ -80,14 +80,17 @@ public static class PipeNetTransferRules
         float netAvailableCapacity,
         int tankFillPriority,
         int netImplicitPriority = DefaultPipeNetImplicitPriority,
-        int minTransferUnits = DefaultMinTransferUnits)
+        int minTransferUnits = DefaultMinTransferUnits,
+        bool isForced = false,
+        int tankTotalStoredUnitsOfNetFluid = 0,
+        int immediateDestinationFreeUnits = int.MaxValue)
     {
-        if (isCoolingDown)
+        if (isCoolingDown && !isForced)
         {
             return new PipeTransferDecision(PipeTransferDirection.None, 0);
         }
 
-        int minUnits = Math.Max(1, minTransferUnits);
+        int minUnits = isForced ? 1 : Math.Max(1, minTransferUnits);
         int netFreeUnits = float.IsFinite(netAvailableCapacity) ? (int)MathF.Floor(MathF.Max(0f, netAvailableCapacity)) : 0;
         int netStoredUnits = float.IsFinite(netLiveStored) ? (int)MathF.Floor(MathF.Max(0f, netLiveStored)) : 0;
 
@@ -100,20 +103,64 @@ public static class PipeNetTransferRules
             return new PipeTransferDecision(PipeTransferDirection.PumpIntoNet, units);
         }
 
-        // 2. Fill tank from PipeNet (respecting anti-spoilage guard & independent fill priority)
+        // 1b. When explicitly forced at equal/lower fill priority (e.g. default Normal tank vs Normal net),
+        // pump stored fluid into the net if the tank currently holds fluid and the net accepts it.
+        if (isForced
+            && !isExcludedPumpBackTarget
+            && tankFillPriority <= netImplicitPriority
+            && tankTotalStoredUnitsOfNetFluid >= minUnits
+            && netFreeUnits >= minUnits)
+        {
+            int units = Math.Min(tankTotalStoredUnitsOfNetFluid, netFreeUnits);
+            return new PipeTransferDecision(PipeTransferDirection.PumpIntoNet, units);
+        }
+
+        // 2. Fill tank from PipeNet (respecting anti-spoilage guard & independent fill priority;
+        // forced right-click honors explicit player intent even at equal priority or on refrigerated nets;
+        // on-demand pull without passive authorization is capped to actual immediate destination free space).
         if (tankCanAddUnitsOfNetFluid >= minUnits && netStoredUnits >= minUnits)
         {
-            bool pullAllowed = !isRefrigeratedNet
-                || LiquidFilterRules.CanPullFromRefrigeratedPipeNet(
-                    tankHasRefrigeration,
-                    tankAllowPullOverride,
-                    hasHigherPriorityImmediateDestination);
-
-            if (pullAllowed && (tankFillPriority > netImplicitPriority || hasHigherPriorityImmediateDestination))
+            if (isForced)
             {
                 int units = Math.Min(tankCanAddUnitsOfNetFluid, netStoredUnits);
                 return new PipeTransferDecision(PipeTransferDirection.FillFromNet, units);
             }
+
+            bool passivePullAllowed = !isRefrigeratedNet
+                || LiquidFilterRules.CanPullFromRefrigeratedPipeNet(
+                    tankHasRefrigeration,
+                    tankAllowPullOverride,
+                    isOnDemandForImmediateDispense: false);
+
+            if (passivePullAllowed && tankFillPriority > netImplicitPriority)
+            {
+                int units = Math.Min(tankCanAddUnitsOfNetFluid, netStoredUnits);
+                return new PipeTransferDecision(PipeTransferDirection.FillFromNet, units);
+            }
+
+            int onDemandCap = hasHigherPriorityImmediateDestination ? Math.Max(0, immediateDestinationFreeUnits) : 0;
+            bool onDemandPullAllowed = !isRefrigeratedNet
+                || LiquidFilterRules.CanPullFromRefrigeratedPipeNet(
+                    tankHasRefrigeration,
+                    tankAllowPullOverride,
+                    isOnDemandForImmediateDispense: true);
+
+            if (onDemandPullAllowed && onDemandCap >= minUnits)
+            {
+                int units = Math.Min(Math.Min(tankCanAddUnitsOfNetFluid, netStoredUnits), onDemandCap);
+                return new PipeTransferDecision(PipeTransferDirection.FillFromNet, units);
+            }
+        }
+
+        // 3. Forced fallback: if a higher-priority tank cannot fill (already full or net empty),
+        // allow an explicit right-click to pump stored fluid back into the net.
+        if (isForced
+            && !isExcludedPumpBackTarget
+            && tankTotalStoredUnitsOfNetFluid >= minUnits
+            && netFreeUnits >= minUnits)
+        {
+            int units = Math.Min(tankTotalStoredUnitsOfNetFluid, netFreeUnits);
+            return new PipeTransferDecision(PipeTransferDirection.PumpIntoNet, units);
         }
 
         return new PipeTransferDecision(PipeTransferDirection.None, 0);

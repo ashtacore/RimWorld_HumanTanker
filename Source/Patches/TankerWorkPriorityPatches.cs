@@ -174,6 +174,36 @@ internal static class TankerWorkAffinity
         return defer;
     }
 
+    public static bool ShouldDeferMilkWork(
+        WorkGiver? workGiver,
+        Pawn candidate,
+        Thing reachTarget,
+        Pawn milkablePawn,
+        ThingDef milkDef,
+        bool forced,
+        Func<Pawn, bool>? extraTankerPredicate = null)
+    {
+        if (forced || candidate == null || reachTarget == null || milkablePawn == null || milkDef == null)
+        {
+            return false;
+        }
+
+        Hediff_HumanTank? candidateTank = TankUtility.TryGetTank(candidate);
+        bool candidateMatched = candidateTank != null && candidateTank.EstimateCanAddCount(milkDef, 1) > 0;
+
+        return ShouldDeferNonTanker(
+            candidate,
+            reachTarget,
+            workGiver,
+            workGiver?.def?.workType,
+            forced,
+            candidateMatched,
+            (otherPawn, otherTank) =>
+                otherPawn != milkablePawn
+                && otherTank.EstimateCanAddCount(milkDef, 1) > 0
+                && (extraTankerPredicate == null || extraTankerPredicate(otherPawn)));
+    }
+
     private static bool IsIdleOrWandering(Pawn pawn)
     {
         JobDef? cur = pawn.CurJobDef;
@@ -249,17 +279,7 @@ public static class Patch_WorkGiver_Milk_TankerPreference
             return;
         }
 
-        Hediff_HumanTank? candidateTank = TankUtility.TryGetTank(pawn);
-        bool candidateMatched = candidateTank != null && candidateTank.EstimateCanAddCount(milkDef, 1) > 0;
-
-        if (TankerWorkAffinity.ShouldDeferNonTanker(
-                pawn,
-                animal,
-                __instance,
-                __instance.def?.workType,
-                forced,
-                candidateMatched,
-                (_, otherTank) => otherTank.EstimateCanAddCount(milkDef, 1) > 0))
+        if (TankerWorkAffinity.ShouldDeferMilkWork(__instance, pawn, animal, animal, milkDef, forced))
         {
             __result = false;
         }

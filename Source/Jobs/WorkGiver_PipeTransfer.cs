@@ -92,8 +92,33 @@ public sealed class WorkGiver_PipeTransfer : WorkGiver_Scanner
 
             bool coolingDown = !forced && PipeTransferCooldownRegistry.IsCoolingDown(pawn, handle.NetKey);
             int extractableForNet = tank.CountExtractableForPriority(handle.LiquidDef, netPriority);
+            int totalStoredForNet = forced ? tank.CountStored(handle.LiquidDef) : extractableForNet;
             int tankCanAdd = tank.EstimateCanAddCount(handle.LiquidDef, int.MaxValue);
             StoragePriority fillPriority = tank.GetEffectivePriorityForDef(handle.LiquidDef);
+            float liveStored = handle.GetCurrentStored();
+            float availableCap = handle.GetAvailableCapacity();
+
+            // Check for genuine external higher-priority storage destination space only when a passive pull
+            // is not independently authorized (strictly > both netPriority and fillPriority so
+            // WorkGiver_DispenseTank immediately empties the tank into that destination, and capped to
+            // actual free space so excess fluid never rots inside an unrefrigerated tank).
+            int immediateDestFreeUnits = 0;
+            bool needsOnDemandAuth = !forced
+                && !coolingDown
+                && tankCanAdd >= PipeNetTransferRules.DefaultMinTransferUnits
+                && liveStored >= PipeNetTransferRules.DefaultMinTransferUnits
+                && ((handle.IsRefrigeratedNet && !tank.EffectiveAllowPullFromRefrigeratedNet)
+                    || (int)fillPriority <= (int)netPriority);
+            if (needsOnDemandAuth)
+            {
+                StoragePriority threshold = (StoragePriority)System.Math.Max((int)netPriority, (int)fillPriority);
+                immediateDestFreeUnits = CountHigherPriorityImmediateDestinationSpace(
+                    pawn,
+                    handle.LiquidDef,
+                    threshold,
+                    handle.NetKey,
+                    tankCanAdd);
+            }
 
             PipeTransferDecision decision = PipeNetTransferRules.PlanTransfer(
                 isCoolingDown: coolingDown,
@@ -101,12 +126,15 @@ public sealed class WorkGiver_PipeTransfer : WorkGiver_Scanner
                 isRefrigeratedNet: handle.IsRefrigeratedNet,
                 tankHasRefrigeration: tank.HasRefrigeration,
                 tankAllowPullOverride: tank.AllowPullFromRefrigeratedNetOverride,
-                hasHigherPriorityImmediateDestination: false,
+                hasHigherPriorityImmediateDestination: immediateDestFreeUnits > 0,
                 tankExtractableUnitsForNet: extractableForNet,
                 tankCanAddUnitsOfNetFluid: tankCanAdd,
-                netLiveStored: handle.GetCurrentStored(),
-                netAvailableCapacity: handle.GetAvailableCapacity(),
-                tankFillPriority: (int)fillPriority);
+                netLiveStored: liveStored,
+                netAvailableCapacity: availableCap,
+                tankFillPriority: (int)fillPriority,
+                isForced: forced,
+                tankTotalStoredUnitsOfNetFluid: totalStoredForNet,
+                immediateDestinationFreeUnits: immediateDestFreeUnits);
 
             if (decision.Direction != PipeTransferDirection.None && decision.UnitsToTransfer > 0)
             {
@@ -115,5 +143,119 @@ public sealed class WorkGiver_PipeTransfer : WorkGiver_Scanner
         }
 
         return default;
+    }
+
+    private static int CountHigherPriorityImmediateDestinationSpace(
+        Pawn pawn,
+        ThingDef liquidDef,
+        StoragePriority minExclusivePriority,
+        int sourceNetKey,
+        int maxNeeded)
+    {
+        Map? map = pawn.Map;
+        if (map?.haulDestinationManager == null || maxNeeded <= 0)
+        {
+            return 0;
+        }
+
+        bool isRottable = liquidDef.HasComp(typeof(CompRottable));
+        int totalSpace = 0;
+
+        List<SlotGroup> groups = map.haulDestinationManager.AllGroupsListInPriorityOrder;
+        for (int i = 0; i < groups.Count; i++)
+        {
+            SlotGroup group = groups[i];
+            if (group.Settings.Priority <= minExclusivePriority)
+            {
+                break; // List is sorted descending by priority
+            }
+
+            if (group.parent == null || !group.parent.HaulDestinationEnabled || group.parent is Pawn)
+            {
+                continue;
+            }
+
+            if (group.parent is Thing parentThing)
+            {
+                if (parentThing.Faction != pawn.Faction)
+                {
+                    continue;
+                }
+
+                if (PipeSystemBridge.IsPipeStorageEndpointForNet(parentThing, sourceNetKey))
+                {
+                    continue;
+                }
+            }
+
+            if (!group.Settings.AllowedToAccept(liquidDef))
+            {
+                continue;
+            }
+
+            if (isRottable && !group.Settings.filter.Allows(SpecialThingFilterDefOf.AllowFresh))
+            {
+                continue;
+            }
+
+            List<IntVec3> cells = group.CellsList;
+            for (int c = 0; c < cells.Count; c++)
+            {
+                IntVec3 cell = cells[c];
+                if (!cell.IsValid
+                    || cell.IsForbidden(pawn)
+                    || cell.ContainsStaticFire(map)
+                    || HasStorageBlockerAt(cell, map))
+                {
+                    continue;
+                }
+
+                int space = cell.GetItemStackSpaceLeftFor(map, liquidDef);
+                if (space <= 0)
+                {
+                    continue;
+                }
+
+                if (!pawn.CanReserveAndReach(cell, PathEndMode.ClosestTouch, Danger.Some))
+                {
+                    continue;
+                }
+
+                totalSpace += space;
+                if (totalSpace >= maxNeeded)
+                {
+                    return maxNeeded;
+                }
+            }
+        }
+
+        return totalSpace;
+    }
+
+    private static bool HasStorageBlockerAt(IntVec3 cell, Map map)
+    {
+        List<Thing> things = map.thingGrid.ThingsListAt(cell);
+        for (int i = 0; i < things.Count; i++)
+        {
+            Thing existing = things[i];
+            if (existing.def.EverStorable(false))
+            {
+                continue;
+            }
+
+            if (existing.def.entityDefToBuild != null
+                && existing.def.entityDefToBuild.passability != Traversability.Standable)
+            {
+                return true;
+            }
+
+            if (existing.def.surfaceType == SurfaceType.None
+                && existing.def.passability != Traversability.Standable)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

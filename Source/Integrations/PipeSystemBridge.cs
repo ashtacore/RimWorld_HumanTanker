@@ -36,6 +36,10 @@ public readonly struct PipeNetHandle
     public float TryAddToNet(float amount) => PipeSystemBridge.DistributeAmongStorage(RawPipeNet, amount);
 
     public float TryDrawFromNet(float amount) => PipeSystemBridge.DrawAmongStorage(RawPipeNet, amount);
+
+    public void CopyNetIngredientsTo(Thing? target) => PipeSystemBridge.CopyNetIngredientsToThing(RawPipeNet, target);
+
+    public void CopyThingIngredientsToNet(Thing? source) => PipeSystemBridge.CopyThingIngredientsToNet(RawPipeNet, source);
 }
 
 /// <summary>
@@ -113,6 +117,45 @@ public static class PipeSystemBridge
         }
 
         return PipeNetTransferRules.IsValidPipeAccessBuilding(building.def.defName, HasResourceStorageComp(building));
+    }
+
+    /// <summary>
+    /// Returns true if a Building_Storage is an auto-dispensing PipeSystem endpoint (CompConvertToThing,
+    /// e.g. VNPE_NutrientPasteFeeder / EM_MilkTap / EM_HumanMilkTap) or belongs to the same PipeNet,
+    /// so on-demand PipeNet pulls never treat self-net endpoints as external destinations.
+    /// </summary>
+    public static bool IsPipeStorageEndpointForNet(Thing? building, int sourceNetKey)
+    {
+        EnsureInitialized();
+        if (!_available || building is not ThingWithComps twc || twc.AllComps == null)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < twc.AllComps.Count; i++)
+        {
+            ThingComp comp = twc.AllComps[i];
+            if (comp == null)
+            {
+                continue;
+            }
+
+            if (_compConvertToThingType != null && _compConvertToThingType.IsInstanceOfType(comp))
+            {
+                return true;
+            }
+
+            if (sourceNetKey != 0 && _compResourceType != null && _compResourceType.IsInstanceOfType(comp))
+            {
+                object? rawNet = _compPipeNetProp?.GetValue(comp);
+                if (rawNet != null && RuntimeHelpers.GetHashCode(rawNet) == sourceNetKey)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     public static bool TryGetPipeNet(Thing? building, out PipeNetHandle handle)
@@ -271,7 +314,7 @@ public static class PipeSystemBridge
 
     internal static float DistributeAmongStorage(object? rawPipeNet, float amount)
     {
-        if (!_available || rawPipeNet == null || _netDistributeMethod == null || _netStoragesField == null || amount <= 0f)
+        if (!_available || rawPipeNet == null || _netDistributeMethod == null || _netStoragesField == null || !float.IsFinite(amount) || amount <= 0f)
         {
             return 0f;
         }
@@ -288,7 +331,7 @@ public static class PipeSystemBridge
 
     internal static float DrawAmongStorage(object? rawPipeNet, float amount)
     {
-        if (!_available || rawPipeNet == null || _netDrawMethod == null || _netStoragesField == null || amount <= 0f)
+        if (!_available || rawPipeNet == null || _netDrawMethod == null || _netStoragesField == null || !float.IsFinite(amount) || amount <= 0f)
         {
             return 0f;
         }
@@ -301,6 +344,109 @@ public static class PipeSystemBridge
         object?[] args = [amount, 0f, storages, false]; // drawFromOverflow = false
         _netDrawMethod.Invoke(rawPipeNet, args);
         return args[1] is float drawn && float.IsFinite(drawn) ? drawn : 0f;
+    }
+
+    /// <summary>
+    /// Syncs vanilla CompIngredients (including VENP's CompRegisterIngredients subclass)
+    /// from PipeNet storages onto a meal/liquid item drawn into a tank.
+    /// </summary>
+    internal static void CopyNetIngredientsToThing(object? rawPipeNet, Thing? target)
+    {
+        if (!_available || rawPipeNet == null || target == null || _netStoragesField == null)
+        {
+            return;
+        }
+
+        CompIngredients? targetIngredients = target.TryGetComp<CompIngredients>();
+        if (targetIngredients == null)
+        {
+            return;
+        }
+
+        if (_netStoragesField.GetValue(rawPipeNet) is not IList storages || storages.Count == 0)
+        {
+            return;
+        }
+
+        for (int i = 0; i < storages.Count; i++)
+        {
+            if (storages[i] is not ThingComp storageComp || storageComp.parent == null)
+            {
+                continue;
+            }
+
+            CompIngredients? storageIngredients = storageComp.parent.TryGetComp<CompIngredients>();
+            if (storageIngredients?.ingredients == null)
+            {
+                continue;
+            }
+
+            for (int j = 0; j < storageIngredients.ingredients.Count; j++)
+            {
+                ThingDef? ing = storageIngredients.ingredients[j];
+                if (ing != null)
+                {
+                    targetIngredients.RegisterIngredient(ing);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Syncs vanilla CompIngredients from a tank liquid item back onto non-empty PipeNet storages
+    /// (preserving VENP's CompRegisterIngredients for taboo/Ideology meals).
+    /// </summary>
+    internal static void CopyThingIngredientsToNet(object? rawPipeNet, Thing? source)
+    {
+        if (!_available || rawPipeNet == null || source == null || _netStoragesField == null)
+        {
+            return;
+        }
+
+        CompIngredients? sourceIngredients = source.TryGetComp<CompIngredients>();
+        if (sourceIngredients?.ingredients == null || sourceIngredients.ingredients.Count == 0)
+        {
+            return;
+        }
+
+        if (_netStoragesField.GetValue(rawPipeNet) is not IList storages || storages.Count == 0)
+        {
+            return;
+        }
+
+        for (int i = 0; i < storages.Count; i++)
+        {
+            object? storage = storages[i];
+            if (storage is not ThingComp storageComp || storageComp.parent == null)
+            {
+                continue;
+            }
+
+            if (_storageMarkedForTransferField?.GetValue(storage) is true)
+            {
+                continue;
+            }
+
+            if (_storageAmountStoredProp?.GetValue(storage) is float stored && (!float.IsFinite(stored) || stored <= 0f))
+            {
+                continue;
+            }
+
+            CompIngredients? storageIngredients = storageComp.parent.TryGetComp<CompIngredients>();
+            if (storageIngredients == null)
+            {
+                continue;
+            }
+
+            for (int j = 0; j < sourceIngredients.ingredients.Count; j++)
+            {
+                ThingDef? ing = sourceIngredients.ingredients[j];
+                if (ing != null)
+                {
+                    storageIngredients.RegisterIngredient(ing);
+                }
+            }
+        }
     }
 
     private static bool TryBuildHandleFromComp(ThingComp comp, out PipeNetHandle handle)
