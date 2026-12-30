@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using HumanTanker.Core;
 using HumanTanker.Implants;
+using HumanTanker.Integrations;
 using RimWorld;
 using Verse;
 using Verse.AI;
@@ -19,6 +20,7 @@ public sealed class JobDriver_DispenseTank : JobDriver
     {
         this.FailOn(() => TankUtility.TryGetTank(pawn) == null);
         this.FailOn(() => !TargetA.Cell.IsValid || pawn.Map == null);
+        this.FailOn(() => pawn.IsPrisonerOfColony && pawn.IsHashIntervalTick(30) && !PrisonExpandedBridge.AllowsTankWork(pawn));
 
         Toil gotoCell = Toils_Goto.GotoCell(TargetIndex.A, PathEndMode.ClosestTouch)
             .FailOn(IsDispenseDestinationInvalid);
@@ -120,7 +122,8 @@ public sealed class JobDriver_DispenseTank : JobDriver
             return true;
         }
 
-        bool forbidden = TargetA.Cell.IsForbidden(pawn);
+        bool forbidden = TargetA.Cell.IsForbidden(pawn)
+            || (pawn.IsPrisonerOfColony && !PrisonExpandedBridge.IsCellAllowedForPrisoner(pawn, TargetA.Cell));
         StoragePriority destPriority = GetCellPriority(map, TargetA.Cell, targetDef);
         int available = ComputeDispenseCount(tank, targetDef, map, TargetA.Cell, job.count, destPriority);
 

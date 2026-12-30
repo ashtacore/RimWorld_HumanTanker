@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using HumanTanker.Core;
 using HumanTanker.Implants;
+using HumanTanker.Integrations;
 using HumanTanker.Storage;
 using RimWorld;
 using Verse;
@@ -16,6 +17,11 @@ public sealed class WorkGiver_FillTank : WorkGiver_Scanner
 
     public override bool ShouldSkip(Pawn pawn, bool forced = false)
     {
+        if (pawn.IsPrisonerOfColony && !PrisonExpandedBridge.AllowsTankWork(pawn))
+        {
+            return true;
+        }
+
         Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
         return tank == null || tank.RemainingEffectiveCapacityLiters < TankMath.MinUnitLiters;
     }
@@ -24,6 +30,11 @@ public sealed class WorkGiver_FillTank : WorkGiver_Scanner
     {
         Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
         if (tank == null || t == null || t.Destroyed || !t.Spawned || t.IsBurning() || IsThingForbiddenForActor(pawn, t))
+        {
+            return false;
+        }
+
+        if (pawn.IsPrisonerOfColony && !PrisonExpandedBridge.IsCellAllowedForPrisoner(pawn, t.Position))
         {
             return false;
         }
@@ -63,6 +74,7 @@ public sealed class WorkGiver_FillTank : WorkGiver_Scanner
         if (remainingLitersForDef >= TankMath.MinUnitLiters)
         {
             List<Thing> sameDefThings = pawn.Map.listerThings.ThingsOfDef(t.def);
+            PrisonExpandedSectorContext sectorCtx = PrisonExpandedBridge.GetSectorContext(pawn);
             List<HaulSourceCandidate> candidates = new();
             List<Thing> candidateThings = new();
             IntVec3 origin = t.Position;
@@ -70,7 +82,12 @@ public sealed class WorkGiver_FillTank : WorkGiver_Scanner
             for (int i = 0; i < sameDefThings.Count; i++)
             {
                 Thing other = sameDefThings[i];
-                if (other == t || other.Destroyed || !other.Spawned || other.IsBurning() || IsThingForbiddenForActor(pawn, other))
+                if (other == t
+                    || other.Destroyed
+                    || !other.Spawned
+                    || other.IsBurning()
+                    || IsThingForbiddenForActor(pawn, other)
+                    || !PrisonExpandedBridge.IsCellAllowed(in sectorCtx, other.Position))
                 {
                     continue;
                 }
@@ -119,7 +136,7 @@ public sealed class WorkGiver_FillTank : WorkGiver_Scanner
 
         // Smart bulk hauling: also allow filling when a higher-priority stockpile cell exists elsewhere on the map
         Faction expectedFaction = pawn.IsPrisonerOfColony ? Faction.OfPlayer : pawn.Faction;
-        if (StoreUtility.TryFindBestBetterStoreCellFor(
+        if (PrisonExpandedBridge.TryFindBestBetterStoreCell(
                 stack,
                 pawn,
                 pawn.Map,

@@ -1,4 +1,5 @@
 using HumanTanker.Implants;
+using HumanTanker.Integrations;
 using RimWorld;
 using Verse;
 using Verse.AI;
@@ -9,6 +10,11 @@ public sealed class WorkGiver_DispenseTank : WorkGiver
 {
     public override bool ShouldSkip(Pawn pawn, bool forced = false)
     {
+        if (pawn.IsPrisonerOfColony && !PrisonExpandedBridge.AllowsTankWork(pawn))
+        {
+            return true;
+        }
+
         Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
         return tank == null || tank.StoredLiters <= 0f;
     }
@@ -56,12 +62,13 @@ public sealed class WorkGiver_DispenseTank : WorkGiver
             ? chamberSettings.Priority
             : StoragePriority.Unstored;
 
-        if (!StoreUtility.TryFindBestBetterStoreCellFor(
+        Faction expectedFaction = pawn.IsPrisonerOfColony ? Faction.OfPlayer : pawn.Faction;
+        if (!PrisonExpandedBridge.TryFindBestBetterStoreCell(
                 sample,
                 pawn,
                 pawn.Map,
                 effectivePriority,
-                pawn.Faction,
+                expectedFaction,
                 out IntVec3 foundCell,
                 needAccurateResult: true))
         {

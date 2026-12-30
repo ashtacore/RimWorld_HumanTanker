@@ -18,6 +18,11 @@ public sealed class WorkGiver_PipeTransfer : WorkGiver_Scanner
 
     public override bool ShouldSkip(Pawn pawn, bool forced = false)
     {
+        if (pawn.IsPrisonerOfColony && !PrisonExpandedBridge.AllowsTankWork(pawn))
+        {
+            return true;
+        }
+
         return !PipeSystemBridge.IsAvailable || !TankUtility.HasTank(pawn);
     }
 
@@ -47,6 +52,11 @@ public sealed class WorkGiver_PipeTransfer : WorkGiver_Scanner
     private static PipeJobPlan TryPlanPipeJob(Pawn pawn, Thing t, bool forced)
     {
         if (!PipeTransferCooldownRegistry.IsBuildingValidForActor(pawn, t))
+        {
+            return default;
+        }
+
+        if (pawn.IsPrisonerOfColony && !PrisonExpandedBridge.IsCellAllowedForPrisoner(pawn, t.Position))
         {
             return default;
         }
@@ -154,6 +164,8 @@ public sealed class WorkGiver_PipeTransfer : WorkGiver_Scanner
         }
 
         bool isRottable = liquidDef.HasComp(typeof(CompRottable));
+        Faction expectedFaction = pawn.IsPrisonerOfColony ? Faction.OfPlayer : pawn.Faction;
+        PrisonExpandedSectorContext sectorCtx = PrisonExpandedBridge.GetSectorContext(pawn);
         int totalSpace = 0;
 
         List<SlotGroup> groups = map.haulDestinationManager.AllGroupsListInPriorityOrder;
@@ -172,7 +184,7 @@ public sealed class WorkGiver_PipeTransfer : WorkGiver_Scanner
 
             if (group.parent is Thing parentThing)
             {
-                if (parentThing.Faction != pawn.Faction)
+                if (parentThing.Faction != expectedFaction)
                 {
                     continue;
                 }
@@ -198,6 +210,7 @@ public sealed class WorkGiver_PipeTransfer : WorkGiver_Scanner
             {
                 IntVec3 cell = cells[c];
                 if (!cell.IsValid
+                    || !PrisonExpandedBridge.IsCellAllowed(in sectorCtx, cell)
                     || cell.IsForbidden(pawn)
                     || cell.ContainsStaticFire(map)
                     || HasStorageBlockerAt(cell, map))

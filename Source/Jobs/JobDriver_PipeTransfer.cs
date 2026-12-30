@@ -64,7 +64,10 @@ public static class PipeTransferCooldownRegistry
             return false;
         }
 
-        bool forbidden = target.IsForbidden(pawn) || (pawn.IsPrisonerOfColony && target.IsForbidden(Faction.OfPlayer));
+        bool forbidden = target.IsForbidden(pawn)
+            || (pawn.IsPrisonerOfColony
+                && (target.IsForbidden(Faction.OfPlayer)
+                    || !PrisonExpandedBridge.IsCellAllowedForPrisoner(pawn, target.Position)));
         Faction expectedFaction = pawn.IsPrisonerOfColony ? Faction.OfPlayer : pawn.Faction;
         return TankJobGuardRules.IsPipeBuildingValidForActor(
             existsAndSpawned: target.Spawned,
@@ -87,6 +90,7 @@ public sealed class JobDriver_FillFromPipeNet : JobDriver
     {
         this.FailOnDespawnedNullOrForbidden(TargetIndex.A);
         this.FailOn(() => TankUtility.TryGetTank(pawn) == null || !PipeTransferCooldownRegistry.IsBuildingValidForActor(pawn, TargetA.Thing));
+        this.FailOn(() => pawn.IsPrisonerOfColony && pawn.IsHashIntervalTick(30) && !PrisonExpandedBridge.AllowsTankWork(pawn));
 
         PathEndMode endMode = TargetA.Thing?.def.hasInteractionCell == true ? PathEndMode.InteractionCell : PathEndMode.Touch;
         Toil gotoTarget = Toils_Goto.GotoThing(TargetIndex.A, endMode)
@@ -233,6 +237,7 @@ public sealed class JobDriver_PumpToPipeNet : JobDriver
     {
         this.FailOnDespawnedNullOrForbidden(TargetIndex.A);
         this.FailOn(() => TankUtility.TryGetTank(pawn) == null || !PipeTransferCooldownRegistry.IsBuildingValidForActor(pawn, TargetA.Thing));
+        this.FailOn(() => pawn.IsPrisonerOfColony && pawn.IsHashIntervalTick(30) && !PrisonExpandedBridge.AllowsTankWork(pawn));
 
         PathEndMode endMode = TargetA.Thing?.def.hasInteractionCell == true ? PathEndMode.InteractionCell : PathEndMode.Touch;
         Toil gotoTarget = Toils_Goto.GotoThing(TargetIndex.A, endMode)

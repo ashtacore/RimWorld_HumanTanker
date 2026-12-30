@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using HumanTanker.Core;
 using HumanTanker.Implants;
+using HumanTanker.Integrations;
 using HumanTanker.Mod;
 using HumanTanker.Storage;
 using RimWorld;
@@ -45,7 +46,7 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
                 return null;
             }
 
-            if (tank == null)
+            if (tank == null || !PrisonExpandedBridge.AllowsTankWork(pawn))
             {
                 return null;
             }
@@ -116,7 +117,7 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
             ? settings.Priority
             : StoragePriority.Unstored;
 
-        if (!StoreUtility.TryFindBestBetterStoreCellFor(
+        if (!PrisonExpandedBridge.TryFindBestBetterStoreCell(
                 sample,
                 pawn,
                 pawn.Map,
@@ -128,7 +129,10 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
             return null;
         }
 
-        if (!foundCell.IsValid || !pawn.CanReserveAndReach(foundCell, PathEndMode.ClosestTouch, Danger.Some))
+        if (!foundCell.IsValid
+            || foundCell.IsForbidden(pawn)
+            || foundCell.ContainsStaticFire(pawn.Map)
+            || !pawn.CanReserveAndReach(foundCell, PathEndMode.ClosestTouch, Danger.Some))
         {
             return null;
         }
@@ -156,6 +160,7 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
         }
 
         List<Thing> haulables = map.listerThings.ThingsInGroup(ThingRequestGroup.HaulableEver);
+        PrisonExpandedSectorContext sectorCtx = PrisonExpandedBridge.GetSectorContext(pawn);
         Thing? bestFirst = null;
         float bestDistSq = float.MaxValue;
         IntVec3 pawnPos = pawn.Position;
@@ -164,6 +169,11 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
         {
             Thing t = haulables[i];
             if (t == null || t.Destroyed || !t.Spawned || t.IsBurning() || t.IsForbidden(Faction.OfPlayer) || t.IsForbidden(pawn))
+            {
+                continue;
+            }
+
+            if (!PrisonExpandedBridge.IsCellAllowed(in sectorCtx, t.Position))
             {
                 continue;
             }
@@ -214,7 +224,13 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
             for (int i = 0; i < sameDef.Count; i++)
             {
                 Thing other = sameDef[i];
-                if (other == bestFirst || other.Destroyed || !other.Spawned || other.IsBurning() || other.IsForbidden(Faction.OfPlayer) || other.IsForbidden(pawn))
+                if (other == bestFirst
+                    || other.Destroyed
+                    || !other.Spawned
+                    || other.IsBurning()
+                    || other.IsForbidden(Faction.OfPlayer)
+                    || other.IsForbidden(pawn)
+                    || !PrisonExpandedBridge.IsCellAllowed(in sectorCtx, other.Position))
                 {
                     continue;
                 }
@@ -258,7 +274,7 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
         }
 
         return pawn.Map != null
-            && StoreUtility.TryFindBestBetterStoreCellFor(
+            && PrisonExpandedBridge.TryFindBestBetterStoreCell(
                 stack,
                 pawn,
                 pawn.Map,
@@ -267,6 +283,8 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
                 out IntVec3 betterCell,
                 needAccurateResult: false)
             && betterCell.IsValid
+            && !betterCell.IsForbidden(pawn)
+            && !betterCell.ContainsStaticFire(pawn.Map)
             && pawn.CanReach(betterCell, PathEndMode.ClosestTouch, Danger.Some);
     }
 

@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using HumanTanker.Core;
 using HumanTanker.Implants;
+using HumanTanker.Integrations;
 using RimWorld;
 using Verse;
 using Verse.AI;
@@ -35,6 +36,7 @@ public sealed class JobDriver_FillTank : JobDriver
     protected override IEnumerable<Toil> MakeNewToils()
     {
         this.FailOn(() => TankUtility.TryGetTank(pawn) == null);
+        this.FailOn(() => pawn.IsPrisonerOfColony && pawn.IsHashIntervalTick(30) && !PrisonExpandedBridge.AllowsTankWork(pawn));
 
         Toil extractNext = ToilMaker.MakeToil("ExtractNextTankFillTarget");
         extractNext.initAction = () =>
@@ -152,10 +154,13 @@ public sealed class JobDriver_FillTank : JobDriver
             return false;
         }
 
+        bool forbidden = IsThingForbiddenForActor(thing)
+            || (pawn.IsPrisonerOfColony && !PrisonExpandedBridge.IsCellAllowedForPrisoner(pawn, thing.Position));
+
         return TankJobGuardRules.IsFillTargetValidMidJob(
             existsAndSpawned: thing.Spawned,
             isDestroyed: thing.Destroyed,
-            isForbiddenForActor: IsThingForbiddenForActor(thing),
+            isForbiddenForActor: forbidden,
             isBurning: thing.IsBurning(),
             tankCanAddUnits: tank.EstimateCanAddCount(thing.def, 1));
     }
