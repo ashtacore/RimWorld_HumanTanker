@@ -3,6 +3,8 @@ using System.Collections.Generic;
 
 namespace HumanTanker.Core;
 
+public readonly record struct TankFoodBatch(float Nutrition, float RotDays);
+
 public sealed class CaravanTankerSnapshot
 {
     public int PawnId { get; init; }
@@ -17,18 +19,16 @@ public sealed class CaravanTankerSnapshot
 
     public string? ChamberALiquidDef { get; init; }
     public float ChamberALiters { get; init; }
+    public int ChamberAPriority { get; init; } = 2;
     public string? ChamberBLiquidDef { get; init; }
     public float ChamberBLiters { get; init; }
+    public int ChamberBPriority { get; init; } = 2;
 
     /// <summary>
-    /// Already-stored nutritious (non-drug, edible-by-pawn) total nutrition inside the tank before packing.
+    /// Already-stored nutritious (non-drug, edible-by-pawn) batches inside the tank before packing,
+    /// kept per-chamber/batch so a fast-rotting paste chamber does not collapse a slow-rotting milk chamber.
     /// </summary>
-    public float ExistingNutritiousNutrition { get; init; }
-
-    /// <summary>
-    /// Minimum days until rot among existing stored nutritious items (float.PositiveInfinity if non-perishable or refrigerated).
-    /// </summary>
-    public float ExistingNutritiousMinRotDays { get; init; } = float.PositiveInfinity;
+    public IReadOnlyList<TankFoodBatch>? ExistingNutritiousBatches { get; init; }
 
     public Func<string, bool>? AcceptsChamberA { get; init; }
     public Func<string, bool>? AcceptsChamberB { get; init; }
@@ -54,26 +54,59 @@ public sealed class CaravanProjectionResult
 {
     public float MassSavingsKg { get; init; }
     public float TotalAllocatedLiters { get; init; }
-    public float ProjectedIntoAutoFeedTanksNutrition { get; init; }
+    public float ProjectedFoodRemovedFromSharedNutrition { get; init; }
     public Dictionary<int, float> ProjectedFillFractionByPawnId { get; } = new();
     public List<CaravanTankerNutritionState> TankerNutritionStates { get; } = new();
 }
 
 /// <summary>
 /// Pure caravan projection model for Issue #14:
-/// Simulates packing selected caravan liquids into compatible caravanners' tanks first
-/// (up to each pawn's capacity limit and chamber filters), computes post-fill mass savings,
-/// projected tank fill fractions (for MoveSpeed & CarryingCapacity), and exact DaysWorthOfFood
-/// accounting for the -15% non-autofeed feeding penalty vs 1.00x Auto-Feed tank nutrition.
+/// - Routes non-food liquids into compatible caravanners' tanks first (up to capacity limits & filters).
+/// - Routes nutritious food liquids ONLY into Auto-Feed tankers who will eat them, while reserving
+///   non-AutoFeed companions' proportional share of caravan food so companions never starve on the world map.
+/// - Computes post-fill mass savings via TankMath.ComputeCaravanMassContribution, projected per-pawn
+///   fill fractions, humanlike-only caravan speed multiplier, and exact DaysWorthOfFood with per-batch
+///   rot caps and -15% non-autofeed feeding efficiency.
 /// </summary>
 public static class CaravanProjectionModel
 {
     public const float InfiniteDaysWorthOfFood = 600f;
 
+    /// <summary>
+    /// Computes the maximum nutritious-liquid nutrition that Auto-Feed tankers may siphon out of shared
+    /// caravan inventories without leaving non-AutoFeed companions short of their proportional share.
+    /// </summary>
+    public static float ComputeMaxSiphonableFoodNutrition(
+        float totalAllCaravanFoodNutrition,
+        float autoFeedTankersDailyNeed,
+        float otherSharedEatersDailyNeed)
+    {
+        if (!float.IsFinite(totalAllCaravanFoodNutrition) || totalAllCaravanFoodNutrition <= 0f)
+        {
+            return 0f;
+        }
+
+        if (otherSharedEatersDailyNeed <= 0.0001f)
+        {
+            return totalAllCaravanFoodNutrition;
+        }
+
+        float totalNeed = MathF.Max(0f, autoFeedTankersDailyNeed) + otherSharedEatersDailyNeed;
+        if (totalNeed <= 0.0001f)
+        {
+            return 0f;
+        }
+
+        float companionReserve = totalAllCaravanFoodNutrition * (otherSharedEatersDailyNeed / totalNeed);
+        return MathF.Max(0f, totalAllCaravanFoodNutrition - companionReserve);
+    }
+
     public static CaravanProjectionResult Simulate(
         IReadOnlyList<CaravanTankerSnapshot> tankers,
         IReadOnlyList<CaravanLiquidTransferItem> selectedLiquids,
-        TankSettingsModel settings)
+        TankSettingsModel settings,
+        float otherSharedEatersDailyNutrition = 0f,
+        float nonLiquidCaravanFoodNutrition = 0f)
     {
         CaravanProjectionResult result = new();
         if (tankers == null || tankers.Count == 0)
@@ -86,9 +119,10 @@ public static class CaravanProjectionModel
         float[] litersA = new float[n];
         string?[] defB = new string?[n];
         float[] litersB = new float[n];
-        float[] stableAutoFeedNut = new float[n];
-        float[] rottableAutoFeedNut = new float[n];
-        float[] rottableMinDays = new float[n];
+        List<TankFoodBatch>[] batches = new List<TankFoodBatch>[n];
+
+        float autoFeedDailyTotal = 0f;
+        float nonAutoFeedTankerDailyTotal = 0f;
 
         for (int i = 0; i < n; i++)
         {
@@ -97,24 +131,56 @@ public static class CaravanProjectionModel
             litersA[i] = MathF.Max(0f, t.ChamberALiters);
             defB[i] = t.ChamberBLiquidDef;
             litersB[i] = MathF.Max(0f, t.ChamberBLiters);
-            rottableMinDays[i] = float.PositiveInfinity;
+            batches[i] = new List<TankFoodBatch>(4);
 
-            if (t.HasAutoFeed && t.EatsFood && t.ExistingNutritiousNutrition > 0f && t.BaseDailyNutritionNeed > 0f)
+            if (t.EatsFood && t.BaseDailyNutritionNeed > 0f)
             {
-                if (t.HasRefrigeration || !float.IsFinite(t.ExistingNutritiousMinRotDays))
+                if (t.HasAutoFeed)
                 {
-                    stableAutoFeedNut[i] += t.ExistingNutritiousNutrition;
+                    autoFeedDailyTotal += t.BaseDailyNutritionNeed;
                 }
                 else
                 {
-                    rottableAutoFeedNut[i] += t.ExistingNutritiousNutrition;
-                    rottableMinDays[i] = MathF.Min(rottableMinDays[i], MathF.Max(0f, t.ExistingNutritiousMinRotDays));
+                    nonAutoFeedTankerDailyTotal += t.BaseDailyNutritionNeed;
+                }
+            }
+
+            if (t.HasAutoFeed && t.EatsFood && t.ExistingNutritiousBatches != null)
+            {
+                for (int b = 0; b < t.ExistingNutritiousBatches.Count; b++)
+                {
+                    TankFoodBatch batch = t.ExistingNutritiousBatches[b];
+                    if (batch.Nutrition > 0f)
+                    {
+                        float effectiveRot = t.HasRefrigeration ? float.PositiveInfinity : MathF.Max(0f, batch.RotDays);
+                        batches[i].Add(new TankFoodBatch(batch.Nutrition, effectiveRot));
+                    }
                 }
             }
         }
 
+        float totalLiquidFoodNutrition = 0f;
+        if (selectedLiquids != null)
+        {
+            for (int itemIdx = 0; itemIdx < selectedLiquids.Count; itemIdx++)
+            {
+                CaravanLiquidTransferItem item = selectedLiquids[itemIdx];
+                if (item.Count > 0 && item.IsNutritiousForAutoFeed && item.UnitNutrition > 0f)
+                {
+                    totalLiquidFoodNutrition += item.Count * item.UnitNutrition;
+                }
+            }
+        }
+
+        float totalAllFoodNutrition = MathF.Max(0f, nonLiquidCaravanFoodNutrition) + totalLiquidFoodNutrition;
+        float combinedOtherEatersDaily = MathF.Max(0f, otherSharedEatersDailyNutrition) + nonAutoFeedTankerDailyTotal;
+        float remainingSiphonableFoodNut = ComputeMaxSiphonableFoodNutrition(
+            totalAllFoodNutrition,
+            autoFeedDailyTotal,
+            combinedOtherEatersDaily);
+
         float totalAllocatedLiters = 0f;
-        float projectedIntoAutoFeedNut = 0f;
+        float projectedFoodRemovedFromShared = 0f;
 
         if (selectedLiquids != null)
         {
@@ -137,9 +203,33 @@ public static class CaravanProjectionModel
                         continue;
                     }
 
+                    int requestCount = remaining;
+
+                    // Do not trap edible caravan food in non-AutoFeed tanks or tanks that won't eat it,
+                    // and reserve shared companions' proportional food share so nobody starves on the world map.
+                    if (item.IsNutritiousForAutoFeed && item.UnitNutrition > 0f)
+                    {
+                        if (!t.HasAutoFeed || !t.EatsFood || (t.WillAutoFeedEat != null && !t.WillAutoFeedEat(item.DefName)))
+                        {
+                            continue;
+                        }
+
+                        if (float.IsFinite(remainingSiphonableFoodNut))
+                        {
+                            int maxByReserve = (int)MathF.Floor((remainingSiphonableFoodNut + 0.0001f) / item.UnitNutrition);
+                            if (maxByReserve <= 0)
+                            {
+                                break;
+                            }
+
+                            requestCount = Math.Min(requestCount, maxByReserve);
+                        }
+                    }
+
                     bool allowA = t.AcceptsChamberA == null || t.AcceptsChamberA(item.DefName);
                     bool allowB = t.IsDualTank && !t.ChambersLinked
                         && (t.AcceptsChamberB == null || t.AcceptsChamberB(item.DefName));
+                    bool preferB = allowB && (!allowA || t.ChamberBPriority > t.ChamberAPriority);
 
                     TankAllocationPlan plan = DualTankAllocator.PlanInsertion(
                         isDualTank: t.IsDualTank,
@@ -148,13 +238,14 @@ public static class CaravanProjectionModel
                         capacityLimitFraction: t.CapacityLimitFraction,
                         liquidDefName: item.DefName,
                         itemBaseMass: item.UnitMass,
-                        requestedCount: remaining,
+                        requestedCount: requestCount,
                         chamberALiquid: defA[i],
                         chamberAStoredLiters: litersA[i],
                         chamberBLiquid: defB[i],
                         chamberBStoredLiters: litersB[i],
                         chamberAAllowed: allowA,
-                        chamberBAllowed: allowB);
+                        chamberBAllowed: allowB,
+                        preferChamberBWhenBothEmpty: preferB);
 
                     if (plan.TotalAdded <= 0)
                     {
@@ -177,31 +268,33 @@ public static class CaravanProjectionModel
                     float addedLiters = plan.TotalAdded * unitLiters;
                     totalAllocatedLiters += addedLiters;
 
-                    if (t.HasAutoFeed && t.EatsFood && item.IsNutritiousForAutoFeed && item.UnitNutrition > 0f
-                        && (t.WillAutoFeedEat == null || t.WillAutoFeedEat(item.DefName)))
+                    if (item.IsNutritiousForAutoFeed && item.UnitNutrition > 0f)
                     {
                         float addedNut = plan.TotalAdded * item.UnitNutrition;
-                        projectedIntoAutoFeedNut += addedNut;
+                        projectedFoodRemovedFromShared += addedNut;
+                        if (float.IsFinite(remainingSiphonableFoodNut))
+                        {
+                            remainingSiphonableFoodNut = MathF.Max(0f, remainingSiphonableFoodNut - addedNut);
+                        }
 
-                        if (t.HasRefrigeration || !item.IsRottable || !float.IsFinite(item.DaysUntilRot))
-                        {
-                            stableAutoFeedNut[i] += addedNut;
-                        }
-                        else
-                        {
-                            rottableAutoFeedNut[i] += addedNut;
-                            rottableMinDays[i] = MathF.Min(rottableMinDays[i], MathF.Max(0f, item.DaysUntilRot));
-                        }
+                        float effectiveRot = t.HasRefrigeration || !item.IsRottable
+                            ? float.PositiveInfinity
+                            : MathF.Max(0f, item.DaysUntilRot);
+                        batches[i].Add(new TankFoodBatch(addedNut, effectiveRot));
                     }
                 }
             }
         }
 
-        float weightFactor = Math.Clamp(
-            float.IsFinite(settings.CaravanTankWeightFactor) ? settings.CaravanTankWeightFactor : 0.5f,
-            0f,
-            1.5f);
-        float massSavings = totalAllocatedLiters * (1f - weightFactor);
+        float tankMassContribution = TankMath.ComputeCaravanMassContribution(settings, totalAllocatedLiters);
+        float massSavings = MathF.Max(0f, totalAllocatedLiters - tankMassContribution);
+
+        CaravanProjectionResult finalResult = new()
+        {
+            MassSavingsKg = massSavings,
+            TotalAllocatedLiters = totalAllocatedLiters,
+            ProjectedFoodRemovedFromSharedNutrition = projectedFoodRemovedFromShared
+        };
 
         for (int i = 0; i < n; i++)
         {
@@ -210,61 +303,93 @@ public static class CaravanProjectionModel
             float fillFrac = t.TotalCapacityLiters > 0f
                 ? Math.Clamp(totalStored / t.TotalCapacityLiters, 0f, 1f)
                 : 0f;
-            result.ProjectedFillFractionByPawnId[t.PawnId] = fillFrac;
+            finalResult.ProjectedFillFractionByPawnId[t.PawnId] = fillFrac;
 
-            float maxRottableUsable = float.IsFinite(rottableMinDays[i]) && t.BaseDailyNutritionNeed > 0f
-                ? MathF.Min(rottableAutoFeedNut[i], rottableMinDays[i] * t.BaseDailyNutritionNeed)
-                : rottableAutoFeedNut[i];
-            float usableNut = stableAutoFeedNut[i] + MathF.Max(0f, maxRottableUsable);
-
-            result.TankerNutritionStates.Add(new CaravanTankerNutritionState(
+            float usableNut = ComputeUsableNutritionBeforeRot(batches[i], t.BaseDailyNutritionNeed);
+            finalResult.TankerNutritionStates.Add(new CaravanTankerNutritionState(
                 EatsFood: t.EatsFood,
                 HasAutoFeed: t.HasAutoFeed,
                 BaseDailyNutritionNeed: MathF.Max(0f, t.BaseDailyNutritionNeed),
-                UsableAutoFeedTankNutrition: MathF.Max(0f, usableNut)));
+                UsableAutoFeedTankNutrition: usableNut));
         }
 
-        return new CaravanProjectionResult
-        {
-            MassSavingsKg = massSavings,
-            TotalAllocatedLiters = totalAllocatedLiters,
-            ProjectedIntoAutoFeedTanksNutrition = projectedIntoAutoFeedNut
-        }.CopyStateFrom(result);
-    }
-
-    private static CaravanProjectionResult CopyStateFrom(this CaravanProjectionResult target, CaravanProjectionResult source)
-    {
-        foreach (KeyValuePair<int, float> kvp in source.ProjectedFillFractionByPawnId)
-        {
-            target.ProjectedFillFractionByPawnId[kvp.Key] = kvp.Value;
-        }
-
-        target.TankerNutritionStates.AddRange(source.TankerNutritionStates);
-        return target;
+        return finalResult;
     }
 
     /// <summary>
-    /// Computes the caravan's aggregate speed multiplier from all pawns' tanker movement factors
-    /// (non-tankers contribute 1.0x; tankers contribute ComputeMoveSpeedFactor at their fill fraction).
+    /// Computes total usable nutrition across multiple food batches with distinct rot horizons,
+    /// eating the earliest-rotting batch first so a fast-rotting paste chamber does not collapse
+    /// a slow-rotting milk chamber in a Dual Tank.
+    /// </summary>
+    public static float ComputeUsableNutritionBeforeRot(IReadOnlyList<TankFoodBatch> batches, float dailyNeed)
+    {
+        if (batches == null || batches.Count == 0 || dailyNeed <= 0.0001f)
+        {
+            return 0f;
+        }
+
+        List<TankFoodBatch> sorted = new(batches.Count);
+        for (int i = 0; i < batches.Count; i++)
+        {
+            if (batches[i].Nutrition > 0f)
+            {
+                sorted.Add(batches[i]);
+            }
+        }
+
+        if (sorted.Count == 0)
+        {
+            return 0f;
+        }
+
+        sorted.Sort((a, b) => a.RotDays.CompareTo(b.RotDays));
+
+        float elapsedDays = 0f;
+        float totalUsableNut = 0f;
+
+        for (int i = 0; i < sorted.Count; i++)
+        {
+            TankFoodBatch batch = sorted[i];
+            if (!float.IsFinite(batch.RotDays))
+            {
+                totalUsableNut += batch.Nutrition;
+                elapsedDays += batch.Nutrition / dailyNeed;
+            }
+            else
+            {
+                float maxAdditionalDays = MathF.Max(0f, batch.RotDays - elapsedDays);
+                float batchDays = batch.Nutrition / dailyNeed;
+                float usableDays = MathF.Min(batchDays, maxAdditionalDays);
+                totalUsableNut += usableDays * dailyNeed;
+                elapsedDays += usableDays;
+            }
+        }
+
+        return totalUsableNut;
+    }
+
+    /// <summary>
+    /// Computes the caravan's aggregate speed multiplier across non-downed humanlike pawns
+    /// (matching vanilla CaravanTicksPerMoveUtility humanlike averaging; animals and downed pawns excluded).
     /// </summary>
     public static float ComputeCaravanSpeedFactor(
-        int totalPawnCount,
-        IReadOnlyList<float> tankerFillFractions,
+        int activeHumanlikeCount,
+        IReadOnlyList<float> activeTankerFillFractions,
         TankSettingsModel settings)
     {
-        if (totalPawnCount <= 0 || tankerFillFractions == null || tankerFillFractions.Count == 0)
+        if (activeHumanlikeCount <= 0 || activeTankerFillFractions == null || activeTankerFillFractions.Count == 0)
         {
             return 1f;
         }
 
-        int tankersCount = Math.Min(totalPawnCount, tankerFillFractions.Count);
-        float sum = (totalPawnCount - tankersCount) * 1f;
+        int tankersCount = Math.Min(activeHumanlikeCount, activeTankerFillFractions.Count);
+        float sum = (activeHumanlikeCount - tankersCount) * 1f;
         for (int i = 0; i < tankersCount; i++)
         {
-            sum += TankMath.ComputeMoveSpeedFactor(settings, tankerFillFractions[i]);
+            sum += TankMath.ComputeMoveSpeedFactor(settings, activeTankerFillFractions[i]);
         }
 
-        float avg = sum / totalPawnCount;
+        float avg = sum / activeHumanlikeCount;
         return float.IsFinite(avg) ? Math.Clamp(avg, 0.25f, 1.5f) : 1f;
     }
 
@@ -273,14 +398,14 @@ public static class CaravanProjectionModel
     /// 1. Tankers without Auto-Feed (or after their Auto-Feed tank empties) suffer FeedingEfficiencyPenalty
     ///    (consuming baseDailyNeed / (1 - penalty) from shared caravan food).
     /// 2. Auto-Feed tankers first consume nutritious liquid from their tank at 1.00x efficiency
-    ///    (already-stored tank food adds supply; projected tank food is reserved for that Auto-Feed tanker).
+    ///    (already-stored tank food adds supply; projected tank food is subtracted from shared inventory).
     /// </summary>
     public static float ComputeAdjustedDaysWorthOfFood(
         float vanillaDays,
-        float totalBaseDailyNutritionAllPawns,
-        float nonTankerBaseDailyNutrition,
+        float totalSharedEatersBaseDailyNutrition,
+        float nonTankerSharedEatersBaseDailyNutrition,
         IReadOnlyList<CaravanTankerNutritionState> tankerStates,
-        float projectedIntoAutoFeedTanksNutrition,
+        float projectedFoodRemovedFromSharedNutrition,
         TankSettingsModel settings)
     {
         if (!float.IsFinite(vanillaDays) || vanillaDays < 0f)
@@ -288,7 +413,7 @@ public static class CaravanProjectionModel
             return 0f;
         }
 
-        if (totalBaseDailyNutritionAllPawns <= 0.0001f || tankerStates == null || tankerStates.Count == 0)
+        if (totalSharedEatersBaseDailyNutrition <= 0.0001f || tankerStates == null || tankerStates.Count == 0)
         {
             return vanillaDays;
         }
@@ -304,11 +429,10 @@ public static class CaravanProjectionModel
             0.75f);
         float nonAutoFeedEfficiency = MathF.Max(0.10f, 1f - penalty);
 
-        float vanillaTotalNutrition = vanillaDays * totalBaseDailyNutritionAllPawns;
-        float sharedInventoryNutrition = MathF.Max(0f, vanillaTotalNutrition - MathF.Max(0f, projectedIntoAutoFeedTanksNutrition));
+        float vanillaTotalNutrition = vanillaDays * totalSharedEatersBaseDailyNutrition;
+        float sharedInventoryNutrition = MathF.Max(0f, vanillaTotalNutrition - MathF.Max(0f, projectedFoodRemovedFromSharedNutrition));
 
-        // Build breakpoints (selfDays, extraSharedRateAfterTankEmpties) for Auto-Feed tankers
-        float immediateSharedRate = MathF.Max(0f, nonTankerBaseDailyNutrition);
+        float immediateSharedRate = MathF.Max(0f, nonTankerSharedEatersBaseDailyNutrition);
         List<(float SelfDays, float RateAfter)> autoFeedBreakpoints = new(tankerStates.Count);
 
         for (int i = 0; i < tankerStates.Count; i++)

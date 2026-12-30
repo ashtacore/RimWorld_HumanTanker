@@ -902,22 +902,39 @@ internal static class Program
         AssertNear(4f, chemProj.MassSavingsKg, 0.001f, "50% caravan weight factor saves 4kg on 8L packed into tank");
         AssertNear(0.8f, chemProj.ProjectedFillFractionByPawnId[101], 0.001f, "Projects 80% post-fill fraction for speed & carry capacity");
 
-        // Caravan speed multiplier reflects projected 80% fill vs 1 regular pawn
+        // Caravan speed multiplier averages over active non-downed humanlikes only (not pack animals/downed pawns)
         float speedFactor = CaravanProjectionModel.ComputeCaravanSpeedFactor(2, [chemProj.ProjectedFillFractionByPawnId[101]], settings);
         float expectedTankSpeed = TankMath.ComputeMoveSpeedFactor(settings, 0.8f);
-        AssertNear((1f + expectedTankSpeed) * 0.5f, speedFactor, 0.001f, "Averages projected tanker mobility across caravan pawns");
+        AssertNear((1f + expectedTankSpeed) * 0.5f, speedFactor, 0.001f, "Averages projected tanker mobility across active humanlikes");
+        float soloSpeedFactor = CaravanProjectionModel.ComputeCaravanSpeedFactor(1, [1.0f], settings);
+        AssertNear(TankMath.ComputeMoveSpeedFactor(settings, 1.0f), soloSpeedFactor, 0.001f, "Solo full tanker receives full mobility penalty (not diluted by animals)");
 
-        // 2. Non-AutoFeed tanker suffers -15% nutrition efficiency (vanilla 5.625 days -> 4.78125 days)
+        // 2. Non-AutoFeed tanker NEVER traps edible paste/milk inside tank during caravan packing, and suffers -15% efficiency
+        CaravanTankerSnapshot nonAutoFoodTanker = new()
+        {
+            PawnId = 102,
+            TotalCapacityLiters = 10f,
+            CapacityLimitFraction = 1f,
+            HasAutoFeed = false,
+            HasRefrigeration = false,
+            BaseDailyNutritionNeed = 1.6f,
+            AcceptsChamberA = def => def == "MealNutrientPaste"
+        };
+        CaravanLiquidTransferItem paste10 = new("MealNutrientPaste", 0.45f, 0.9f, 10, true, true, 0.75f);
+        CaravanProjectionResult nonAutoFoodProj = CaravanProjectionModel.Simulate([nonAutoFoodTanker], [paste10], settings);
+        AssertNear(0f, nonAutoFoodProj.TotalAllocatedLiters, 0.001f, "Non-AutoFeed tanker does not trap edible paste in tank");
+        AssertNear(0f, nonAutoFoodProj.ProjectedFoodRemovedFromSharedNutrition, 0.001f, "Zero edible nutrition removed from shared inventory");
+
         float nonAutoDays = CaravanProjectionModel.ComputeAdjustedDaysWorthOfFood(
             vanillaDays: 5.625f,
-            totalBaseDailyNutritionAllPawns: 1.6f,
-            nonTankerBaseDailyNutrition: 0f,
-            tankerStates: chemProj.TankerNutritionStates,
-            projectedIntoAutoFeedTanksNutrition: 0f,
+            totalSharedEatersBaseDailyNutrition: 1.6f,
+            nonTankerSharedEatersBaseDailyNutrition: 0f,
+            tankerStates: nonAutoFoodProj.TankerNutritionStates,
+            projectedFoodRemovedFromSharedNutrition: 0f,
             settings: settings);
         AssertNear(5.625f * 0.85f, nonAutoDays, 0.005f, "Non-AutoFeed tanker DaysWorthOfFood reflects -15% feeding penalty");
 
-        // 3. Auto-Feed refrigerated tanker with 10 paste (9.0 nutrition) already in tank and 0 backpack food gets 5.625 days at 1.00x
+        // 3. Auto-Feed refrigerated tanker with 10 paste (9.0 nutrition) already in tank and grazing animal (0 shared need) gets 5.625 days
         CaravanTankerSnapshot autoFridge = new()
         {
             PawnId = 202,
@@ -928,45 +945,46 @@ internal static class Program
             BaseDailyNutritionNeed = 1.6f,
             ChamberALiquidDef = "MealNutrientPaste",
             ChamberALiters = 4.5f,
-            ExistingNutritiousNutrition = 9.0f,
-            ExistingNutritiousMinRotDays = 0.75f // Ignored because tank is refrigerated
+            ExistingNutritiousBatches = [new TankFoodBatch(9.0f, 0.75f)] // Rot ignored because refrigerated
         };
         CaravanProjectionResult fridgeProj = CaravanProjectionModel.Simulate([autoFridge], Array.Empty<CaravanLiquidTransferItem>(), settings);
         float fridgeDays = CaravanProjectionModel.ComputeAdjustedDaysWorthOfFood(
             vanillaDays: 0f,
-            totalBaseDailyNutritionAllPawns: 1.6f,
-            nonTankerBaseDailyNutrition: 0f,
+            totalSharedEatersBaseDailyNutrition: 1.6f,
+            nonTankerSharedEatersBaseDailyNutrition: 0f, // Grazing pack animal contributes 0 shared need
             tankerStates: fridgeProj.TankerNutritionStates,
-            projectedIntoAutoFeedTanksNutrition: 0f,
+            projectedFoodRemovedFromSharedNutrition: 0f,
             settings: settings);
-        AssertNear(5.625f, fridgeDays, 0.005f, "Refrigerated Auto-Feed tank food counted at full 1.00x efficiency without rot cap");
+        AssertNear(5.625f, fridgeDays, 0.005f, "Refrigerated Auto-Feed tank food counted at full 1.00x with grazing animals excluded");
 
-        // 4. Unrefrigerated Auto-Feed tanker with paste rotting in 0.75 days is capped to 0.75 days
-        CaravanTankerSnapshot autoUnfridge = new()
+        // 4. Unrefrigerated Dual Tank with per-chamber rot horizons: 0.75d Paste (5d worth) + 14d Milk (10d worth) = 10.75d usable!
+        CaravanTankerSnapshot unfridgeDual = new()
         {
             PawnId = 203,
-            TotalCapacityLiters = 10f,
+            TotalCapacityLiters = 20f,
             CapacityLimitFraction = 1f,
+            IsDualTank = true,
             HasAutoFeed = true,
             HasRefrigeration = false,
             BaseDailyNutritionNeed = 1.6f,
             ChamberALiquidDef = "MealNutrientPaste",
             ChamberALiters = 4.5f,
-            ExistingNutritiousNutrition = 9.0f,
-            ExistingNutritiousMinRotDays = 0.75f
+            ChamberBLiquidDef = "Milk",
+            ChamberBLiters = 9.0f,
+            ExistingNutritiousBatches = [new TankFoodBatch(8.0f, 0.75f), new TankFoodBatch(16.0f, 14.0f)]
         };
-        CaravanProjectionResult unfridgeProj = CaravanProjectionModel.Simulate([autoUnfridge], Array.Empty<CaravanLiquidTransferItem>(), settings);
-        float unfridgeDays = CaravanProjectionModel.ComputeAdjustedDaysWorthOfFood(
+        CaravanProjectionResult unfridgeDualProj = CaravanProjectionModel.Simulate([unfridgeDual], Array.Empty<CaravanLiquidTransferItem>(), settings);
+        float unfridgeDualDays = CaravanProjectionModel.ComputeAdjustedDaysWorthOfFood(
             vanillaDays: 0f,
-            totalBaseDailyNutritionAllPawns: 1.6f,
-            nonTankerBaseDailyNutrition: 0f,
-            tankerStates: unfridgeProj.TankerNutritionStates,
-            projectedIntoAutoFeedTanksNutrition: 0f,
+            totalSharedEatersBaseDailyNutrition: 1.6f,
+            nonTankerSharedEatersBaseDailyNutrition: 0f,
+            tankerStates: unfridgeDualProj.TankerNutritionStates,
+            projectedFoodRemovedFromSharedNutrition: 0f,
             settings: settings);
-        AssertNear(0.75f, unfridgeDays, 0.005f, "Unrefrigerated Auto-Feed tank food capped by rot timer");
+        AssertNear(10.75f, unfridgeDualDays, 0.01f, "Dual Tank per-chamber rot caps allow 0.75d Paste + 10.0d Milk without collapsing Milk to 0.75d");
 
-        // 5. Mixed caravan: 1 Auto-Feed refrigerated tanker + 1 regular colonist, 10 paste (projected into tank) + 10 simple meals (in backpack)
-        // Vanilla saw 18.0 nutrition / 3.2/day = 5.625 days; both get 1.00x efficiency -> still 5.625 days!
+        // 5. Companion food protection: 1 Auto-Feed tanker + 1 regular colonist with ONLY 20 Paste (18.0 nut) & 0 backpack meals
+        // Tanker takes 10 Paste (9.0 nut) into tank and leaves 10 Paste (9.0 nut) for companion -> BOTH get 5.625 days!
         CaravanTankerSnapshot emptyAutoFridge = new()
         {
             PawnId = 204,
@@ -977,19 +995,41 @@ internal static class Program
             BaseDailyNutritionNeed = 1.6f,
             AcceptsChamberA = def => def == "MealNutrientPaste"
         };
-        CaravanLiquidTransferItem pasteItem = new("MealNutrientPaste", 0.45f, 0.9f, 10, true, true, 0.75f);
-        CaravanProjectionResult mixedProj = CaravanProjectionModel.Simulate([emptyAutoFridge], [pasteItem], settings);
-        AssertNear(9.0f, mixedProj.ProjectedIntoAutoFeedTanksNutrition, 0.001f, "Tracks projected Auto-Feed nutrition");
+        CaravanLiquidTransferItem paste20 = new("MealNutrientPaste", 0.45f, 0.9f, 20, true, true, 0.75f);
+        CaravanProjectionResult sharedReserveProj = CaravanProjectionModel.Simulate(
+            [emptyAutoFridge],
+            [paste20],
+            settings,
+            otherSharedEatersDailyNutrition: 1.6f,
+            nonLiquidCaravanFoodNutrition: 0f);
+        AssertNear(9.0f, sharedReserveProj.ProjectedFoodRemovedFromSharedNutrition, 0.01f, "Reserves companion's 50% share of paste in backpack");
+        float sharedReserveDays = CaravanProjectionModel.ComputeAdjustedDaysWorthOfFood(
+            vanillaDays: 5.625f,
+            totalSharedEatersBaseDailyNutrition: 3.2f,
+            nonTankerSharedEatersBaseDailyNutrition: 1.6f,
+            tankerStates: sharedReserveProj.TankerNutritionStates,
+            projectedFoodRemovedFromSharedNutrition: sharedReserveProj.ProjectedFoodRemovedFromSharedNutrition,
+            settings: settings);
+        AssertNear(5.625f, sharedReserveDays, 0.005f, "Both Auto-Feed tanker and companion get 5.625 days without starvation");
+
+        // 6. Mixed caravan with 10 Paste + 10 Simple Meals (non-liquid): companion covered by Simple Meals, all 10 Paste go to tank
+        CaravanProjectionResult mixedProj = CaravanProjectionModel.Simulate(
+            [emptyAutoFridge],
+            [paste10],
+            settings,
+            otherSharedEatersDailyNutrition: 1.6f,
+            nonLiquidCaravanFoodNutrition: 9.0f);
+        AssertNear(9.0f, mixedProj.ProjectedFoodRemovedFromSharedNutrition, 0.01f, "All 10 Paste allocated to Auto-Feed tank when Simple Meals cover companion");
         float mixedDays = CaravanProjectionModel.ComputeAdjustedDaysWorthOfFood(
             vanillaDays: 5.625f,
-            totalBaseDailyNutritionAllPawns: 3.2f,
-            nonTankerBaseDailyNutrition: 1.6f,
+            totalSharedEatersBaseDailyNutrition: 3.2f,
+            nonTankerSharedEatersBaseDailyNutrition: 1.6f,
             tankerStates: mixedProj.TankerNutritionStates,
-            projectedIntoAutoFeedTanksNutrition: mixedProj.ProjectedIntoAutoFeedTanksNutrition,
+            projectedFoodRemovedFromSharedNutrition: mixedProj.ProjectedFoodRemovedFromSharedNutrition,
             settings: settings);
         AssertNear(5.625f, mixedDays, 0.005f, "Mixed caravan with Auto-Feed tank paste + backpack meals yields 5.625 days");
 
-        // 6. Dual Tank allocates two distinct caravan liquids into separate chambers
+        // 7. Dual Tank allocates two distinct caravan liquids into separate chambers
         CaravanTankerSnapshot dual = new()
         {
             PawnId = 303,
@@ -997,6 +1037,7 @@ internal static class Program
             CapacityLimitFraction = 1f,
             IsDualTank = true,
             ChambersLinked = false,
+            HasAutoFeed = true,
             AcceptsChamberA = def => def == "Chemfuel",
             AcceptsChamberB = def => def == "Milk"
         };

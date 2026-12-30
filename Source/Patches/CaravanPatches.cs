@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq.Expressions;
+using System.Reflection;
 using System.Text;
 using HarmonyLib;
 using HumanTanker.Core;
@@ -11,19 +13,46 @@ using RimWorld.Planet;
 using UnityEngine;
 using Verse;
 using Verse.AI;
+using Verse.AI.Group;
 
 namespace HumanTanker.Patches;
 
 /// <summary>
-/// Scoped projection helper for Dialog_FormCaravan and formed Caravans (Issue #14).
-/// Maps TransferableOneWay lists and Caravan pawn lists into CaravanProjectionModel snapshots.
+/// Scoped projection and routing helper for Dialog_FormCaravan and formed Caravans (Issue #14).
 /// </summary>
 internal static class CaravanProjectionContext
 {
+    private static readonly Func<Dialog_FormCaravan, Map?>? GetFormCaravanMap = CreateFormCaravanMapGetter();
+
     [ThreadStatic]
     private static CaravanProjectionResult? _activeProjection;
 
+    [ThreadStatic]
+    private static int _transporterDialogDepth;
+
     public static CaravanProjectionResult? Current => _activeProjection;
+    public static bool IsInTransporterDialog => _transporterDialogDepth > 0;
+
+    public static void EnterTransporterDialog() => _transporterDialogDepth++;
+
+    public static void ExitTransporterDialog()
+    {
+        if (_transporterDialogDepth > 0)
+        {
+            _transporterDialogDepth--;
+        }
+    }
+
+    public static PlanetTile GetTileForDialog(Dialog_FormCaravan? dialog)
+    {
+        if (dialog == null || GetFormCaravanMap == null)
+        {
+            return PlanetTile.Invalid;
+        }
+
+        Map? map = GetFormCaravanMap(dialog);
+        return map != null ? map.Tile : PlanetTile.Invalid;
+    }
 
     public static bool TryGetProjectedFill(int pawnId, out float fillFraction)
     {
@@ -49,54 +78,16 @@ internal static class CaravanProjectionContext
         _activeProjection = previous;
     }
 
-    public static CaravanProjectionResult? BuildFromTransferables(List<TransferableOneWay>? transferables)
+    public static CaravanProjectionResult? BuildFromTransferables(List<TransferableOneWay>? transferables, PlanetTile tile)
     {
         if (transferables == null || transferables.Count == 0)
         {
             return null;
         }
 
-        List<CaravanTankerSnapshot> tankers = new();
-        List<CaravanLiquidTransferItem> liquids = new();
-        Dictionary<string, Thing> sampleByDefName = new(StringComparer.Ordinal);
-
-        for (int i = 0; i < transferables.Count; i++)
-        {
-            TransferableOneWay? t = transferables[i];
-            if (t == null || t.CountToTransfer <= 0 || !t.HasAnyThing)
-            {
-                continue;
-            }
-
-            if (t.AnyThing is not Pawn)
-            {
-                ThingDef? def = t.ThingDef;
-                if (def == null || !LiquidCatalog.IsStorableLiquid(def))
-                {
-                    continue;
-                }
-
-                sampleByDefName[def.defName] = t.AnyThing;
-                float unitNutrition = def.IsNutritionGivingIngestible ? def.ingestible.CachedNutrition : 0f;
-                bool isNutritiousAutoFeed = def.IsNutritionGivingIngestible
-                    && !def.IsDrug
-                    && def.ingestible.preferability != FoodPreferability.NeverForNutrition
-                    && !string.Equals(def.defName, "HemogenPack", StringComparison.Ordinal)
-                    && unitNutrition > 0f;
-
-                bool isRottable = def.HasComp(typeof(CompRottable));
-                float daysUntilRot = ComputeMinRotDaysFromTransferable(t, isRottable);
-
-                liquids.Add(new CaravanLiquidTransferItem(
-                    DefName: def.defName,
-                    UnitMass: def.BaseMass,
-                    UnitNutrition: unitNutrition,
-                    Count: t.CountToTransfer,
-                    IsNutritiousForAutoFeed: isNutritiousAutoFeed,
-                    IsRottable: isRottable,
-                    DaysUntilRot: daysUntilRot));
-            }
-        }
+        int ticksAbs = Find.TickManager?.TicksAbs ?? 0;
+        List<Pawn> selectedPawns = new();
+        bool hasLactatingFeeder = false;
 
         for (int i = 0; i < transferables.Count; i++)
         {
@@ -111,12 +102,82 @@ internal static class CaravanProjectionContext
             {
                 if (t.things[p] is Pawn pawn)
                 {
-                    Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
-                    if (tank != null)
+                    selectedPawns.Add(pawn);
+                    if (!hasLactatingFeeder && IsLactatingFeeder(pawn))
                     {
-                        tankers.Add(BuildSnapshot(pawn, tank, sampleByDefName));
+                        hasLactatingFeeder = true;
                     }
                 }
+            }
+        }
+
+        if (selectedPawns.Count == 0)
+        {
+            return null;
+        }
+
+        List<CaravanLiquidTransferItem> liquids = new();
+        Dictionary<string, Thing> sampleByDefName = new(StringComparer.Ordinal);
+        float nonLiquidFoodNutrition = 0f;
+
+        for (int i = 0; i < transferables.Count; i++)
+        {
+            TransferableOneWay? t = transferables[i];
+            if (t == null || t.CountToTransfer <= 0 || !t.HasAnyThing || t.AnyThing is Pawn)
+            {
+                continue;
+            }
+
+            ThingDef? def = t.ThingDef;
+            if (def == null)
+            {
+                continue;
+            }
+
+            float unitNutrition = def.IsNutritionGivingIngestible ? def.ingestible.CachedNutrition : 0f;
+            bool isNutritiousAutoFeed = IsNutritiousAutoFeedDef(def, unitNutrition);
+
+            if (!LiquidCatalog.IsStorableLiquid(def))
+            {
+                if (unitNutrition > 0f && !def.IsDrug && def.ingestible.preferability != FoodPreferability.NeverForNutrition)
+                {
+                    nonLiquidFoodNutrition += unitNutrition * t.CountToTransfer;
+                }
+
+                continue;
+            }
+
+            sampleByDefName[def.defName] = t.AnyThing;
+            bool isRottable = def.HasComp(typeof(CompRottable));
+            float daysUntilRot = ComputeMinRotDaysFromTransferable(t, isRottable, tile);
+
+            liquids.Add(new CaravanLiquidTransferItem(
+                DefName: def.defName,
+                UnitMass: def.BaseMass,
+                UnitNutrition: unitNutrition,
+                Count: t.CountToTransfer,
+                IsNutritiousForAutoFeed: isNutritiousAutoFeed,
+                IsRottable: isRottable,
+                DaysUntilRot: daysUntilRot));
+        }
+
+        List<CaravanTankerSnapshot> tankers = new();
+        float otherSharedEatersDaily = 0f;
+
+        for (int i = 0; i < selectedPawns.Count; i++)
+        {
+            Pawn pawn = selectedPawns[i];
+            Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
+            bool needsSharedFood = NeedsSharedCaravanFood(pawn, tile, ticksAbs, hasLactatingFeeder);
+            float dailyNeed = needsSharedFood ? ComputeBaseDailyNutritionNeed(pawn) : 0f;
+
+            if (tank != null)
+            {
+                tankers.Add(BuildSnapshot(pawn, tank, tile, needsSharedFood, dailyNeed, sampleByDefName));
+            }
+            else if (dailyNeed > 0f)
+            {
+                otherSharedEatersDaily += dailyNeed;
             }
         }
 
@@ -125,25 +186,30 @@ internal static class CaravanProjectionContext
             return null;
         }
 
-        return CaravanProjectionModel.Simulate(tankers, liquids, HumanTankerMod.Settings);
+        return CaravanProjectionModel.Simulate(
+            tankers,
+            liquids,
+            HumanTankerMod.Settings,
+            otherSharedEatersDailyNutrition: otherSharedEatersDaily,
+            nonLiquidCaravanFoodNutrition: nonLiquidFoodNutrition);
     }
 
     public static CaravanTankerSnapshot BuildSnapshot(
         Pawn pawn,
         Hediff_HumanTank tank,
+        PlanetTile tile,
+        bool eatsSharedFood,
+        float baseDailyNeed,
         Dictionary<string, Thing>? sampleByDefName = null)
     {
-        float baseDailyNeed = ComputeBaseDailyNutritionNeed(pawn);
-        bool eatsFood = pawn.RaceProps?.EatsFood == true && pawn.needs?.food != null && !pawn.Deathresting;
-
-        float existingNut = 0f;
-        float minRotDays = float.PositiveInfinity;
-        if (tank.HasAutoFeed && eatsFood)
+        List<TankFoodBatch>? existingBatches = null;
+        if (tank.HasAutoFeed && eatsSharedFood)
         {
-            AccumulateTankNutritiousFood(pawn, tank.ChamberA, tank.HasRefrigeration, ref existingNut, ref minRotDays);
+            existingBatches = new List<TankFoodBatch>(4);
+            AccumulateTankNutritiousBatches(pawn, tank.ChamberA, tank.HasRefrigeration, tile, existingBatches);
             if (tank.IsDualTank)
             {
-                AccumulateTankNutritiousFood(pawn, tank.ChamberB, tank.HasRefrigeration, ref existingNut, ref minRotDays);
+                AccumulateTankNutritiousBatches(pawn, tank.ChamberB, tank.HasRefrigeration, tile, existingBatches);
             }
         }
 
@@ -159,14 +225,15 @@ internal static class CaravanProjectionContext
             ChambersLinked = tank.ChambersLinked,
             HasAutoFeed = tank.HasAutoFeed,
             HasRefrigeration = tank.HasRefrigeration,
-            EatsFood = eatsFood,
+            EatsFood = eatsSharedFood,
             BaseDailyNutritionNeed = baseDailyNeed,
             ChamberALiquidDef = tank.ChamberALiquidDef?.defName,
             ChamberALiters = tank.StoredLitersA,
+            ChamberAPriority = (int)settingsA.Priority,
             ChamberBLiquidDef = tank.ChamberBLiquidDef?.defName,
             ChamberBLiters = tank.StoredLitersB,
-            ExistingNutritiousNutrition = existingNut,
-            ExistingNutritiousMinRotDays = minRotDays,
+            ChamberBPriority = (int)settingsB.Priority,
+            ExistingNutritiousBatches = existingBatches,
             AcceptsChamberA = defName =>
             {
                 ThingDef? d = DefDatabase<ThingDef>.GetNamedSilentFail(defName);
@@ -191,6 +258,35 @@ internal static class CaravanProjectionContext
         };
     }
 
+    public static bool IsLactatingFeeder(Pawn pawn)
+    {
+        return pawn != null
+            && !pawn.Dead
+            && pawn.health?.hediffSet?.HasHediff(HediffDefOf.Lactating) == true;
+    }
+
+    public static bool NeedsSharedCaravanFood(Pawn pawn, PlanetTile tile, int ticksAbs, bool hasLactatingFeeder)
+    {
+        if (pawn == null || pawn.Dead || pawn.RaceProps?.EatsFood != true || pawn.needs?.food == null || pawn.Deathresting)
+        {
+            return false;
+        }
+
+        if (tile.Valid
+            && VirtualPlantsUtility.CanEverEatVirtualPlants(pawn)
+            && VirtualPlantsUtility.EnvironmentAllowsEatingVirtualPlantsAt(tile, ticksAbs))
+        {
+            return false;
+        }
+
+        if (hasLactatingFeeder && ChildcareUtility.CanSuckle(pawn, out _))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
     public static float ComputeBaseDailyNutritionNeed(Pawn pawn)
     {
         Need_Food? food = pawn.needs?.food;
@@ -199,19 +295,301 @@ internal static class CaravanProjectionContext
             return 0f;
         }
 
-        float fallPerTick = food.FoodFallPerTickAssumingCategory(HungerCategory.Fed);
+        float fallPerTick = food.FoodFallPerTickAssumingCategory(HungerCategory.Fed, ignoreMalnutrition: true);
         return float.IsFinite(fallPerTick) && fallPerTick > 0f
             ? fallPerTick * GenDate.TicksPerDay
             : 0f;
     }
 
-    private static void AccumulateTankNutritiousFood(
+    public static bool IsNutritiousAutoFeedDef(ThingDef def, float unitNutrition)
+    {
+        return def.IsNutritionGivingIngestible
+            && !def.IsDrug
+            && def.ingestible.preferability != FoodPreferability.NeverForNutrition
+            && !string.Equals(def.defName, "HemogenPack", StringComparison.Ordinal)
+            && unitNutrition > 0f;
+    }
+
+    public static bool CanRouteCaravanItemIntoTank(Pawn pawn, Hediff_HumanTank tank, Thing item, bool allowFoodSiphon = true)
+    {
+        if (pawn == null || tank == null || item == null || item.Destroyed || item.stackCount <= 0)
+        {
+            return false;
+        }
+
+        if (!LiquidCatalog.IsStorableLiquid(item.def) || tank.EstimateCanAddCount(item.def, 1) <= 0)
+        {
+            return false;
+        }
+
+        float unitNutrition = item.def.IsNutritionGivingIngestible ? item.def.ingestible.CachedNutrition : 0f;
+        if (IsNutritiousAutoFeedDef(item.def, unitNutrition))
+        {
+            // Never trap edible caravan food in a tank that cannot Auto-Feed on it on the world map;
+            // during multi-pawn gathering, defer food siphoning to departure where the full companion
+            // food reserve across all inventories is known.
+            return allowFoodSiphon
+                && tank.HasAutoFeed
+                && pawn.RaceProps?.EatsFood == true
+                && !pawn.Deathresting
+                && FoodUtility.WillEat(pawn, item, pawn, careIfNotAcceptableForTitle: false);
+        }
+
+        return true;
+    }
+
+    public static bool HasNonAutoFeedEatersInLord(Lord? lord)
+    {
+        List<Pawn>? owned = lord?.ownedPawns;
+        if (owned == null || owned.Count <= 1)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < owned.Count; i++)
+        {
+            Pawn p = owned[i];
+            if (p == null || p.Dead || p.RaceProps?.EatsFood != true || p.needs?.food == null || p.Deathresting)
+            {
+                continue;
+            }
+
+            if (VirtualPlantsUtility.CanEverEatVirtualPlants(p))
+            {
+                continue;
+            }
+
+            Hediff_HumanTank? tank = TankUtility.TryGetTank(p);
+            if (tank == null || !tank.HasAutoFeed)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Moves compatible non-trapped liquid stacks from a pawn's backpack inventory into their own tank
+    /// up to their configured capacity limit and liquid filter.
+    /// </summary>
+    public static bool RouteOwnInventoryLiquidsIntoTank(Pawn? pawn, bool allowFoodSiphon = true)
+    {
+        if (pawn?.inventory?.innerContainer == null)
+        {
+            return false;
+        }
+
+        Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
+        if (tank == null || tank.RemainingEffectiveCapacityLiters < TankMath.MinUnitLiters)
+        {
+            return false;
+        }
+
+        bool movedAny = false;
+        ThingOwner<Thing> inv = pawn.inventory.innerContainer;
+        for (int i = inv.Count - 1; i >= 0; i--)
+        {
+            Thing item = inv[i];
+            if (item == null || !CanRouteCaravanItemIntoTank(pawn, tank, item, allowFoodSiphon))
+            {
+                continue;
+            }
+
+            if (tank.TryAddLiquid(item) > 0)
+            {
+                movedAny = true;
+            }
+        }
+
+        return movedAny;
+    }
+
+    /// <summary>
+    /// Tops up compatible caravanners' tanks from caravan inventories (pack animals & colonists)
+    /// while respecting each tanker's capacity limit/filter and preserving non-AutoFeed companions'
+    /// proportional food share so companions never starve on the world map.
+    /// </summary>
+    public static bool RouteCaravanLiquidsIntoTanks(Caravan? caravan)
+    {
+        if (caravan == null)
+        {
+            return false;
+        }
+
+        List<Pawn> pawns = caravan.PawnsListForReading;
+        if (pawns == null || pawns.Count == 0)
+        {
+            return false;
+        }
+
+        int ticksAbs = Find.TickManager?.TicksAbs ?? 0;
+        PlanetTile tile = caravan.Tile;
+        bool hasLactatingFeeder = false;
+        for (int i = 0; i < pawns.Count; i++)
+        {
+            if (IsLactatingFeeder(pawns[i]))
+            {
+                hasLactatingFeeder = true;
+                break;
+            }
+        }
+
+        List<(Pawn Pawn, Hediff_HumanTank Tank)> tankers = new();
+        float autoFeedDaily = 0f;
+        float otherSharedDaily = 0f;
+
+        for (int i = 0; i < pawns.Count; i++)
+        {
+            Pawn p = pawns[i];
+            if (p == null || p.Dead)
+            {
+                continue;
+            }
+
+            Hediff_HumanTank? tank = TankUtility.TryGetTank(p);
+            bool needsFood = NeedsSharedCaravanFood(p, tile, ticksAbs, hasLactatingFeeder);
+            float daily = needsFood ? ComputeBaseDailyNutritionNeed(p) : 0f;
+
+            if (tank != null)
+            {
+                if (tank.HasAutoFeed)
+                {
+                    autoFeedDaily += daily;
+                }
+                else
+                {
+                    otherSharedDaily += daily;
+                }
+
+                if (tank.RemainingEffectiveCapacityLiters >= TankMath.MinUnitLiters)
+                {
+                    tankers.Add((p, tank));
+                }
+            }
+            else
+            {
+                otherSharedDaily += daily;
+            }
+        }
+
+        if (tankers.Count == 0)
+        {
+            return false;
+        }
+
+        // Compute total shared caravan food nutrition currently in inventories so companion reserve stays intact
+        float totalInventoryFoodNutrition = 0f;
+        for (int pIdx = 0; pIdx < pawns.Count; pIdx++)
+        {
+            ThingOwner<Thing>? inv = pawns[pIdx]?.inventory?.innerContainer;
+            if (inv == null)
+            {
+                continue;
+            }
+
+            for (int itemIdx = 0; itemIdx < inv.Count; itemIdx++)
+            {
+                Thing item = inv[itemIdx];
+                if (item == null || item.Destroyed || item.stackCount <= 0 || !item.def.IsNutritionGivingIngestible)
+                {
+                    continue;
+                }
+
+                float nut = item.def.ingestible.CachedNutrition;
+                if (nut > 0f && !item.def.IsDrug && item.def.ingestible.preferability != FoodPreferability.NeverForNutrition)
+                {
+                    totalInventoryFoodNutrition += nut * item.stackCount;
+                }
+            }
+        }
+
+        float remainingSiphonableFoodNut = CaravanProjectionModel.ComputeMaxSiphonableFoodNutrition(
+            totalInventoryFoodNutrition,
+            autoFeedDaily,
+            otherSharedDaily);
+
+        bool movedAny = false;
+        for (int pIdx = 0; pIdx < pawns.Count; pIdx++)
+        {
+            ThingOwner<Thing>? inv = pawns[pIdx]?.inventory?.innerContainer;
+            if (inv == null || inv.Count == 0)
+            {
+                continue;
+            }
+
+            for (int itemIdx = inv.Count - 1; itemIdx >= 0; itemIdx--)
+            {
+                Thing item = inv[itemIdx];
+                if (item == null || item.Destroyed || item.stackCount <= 0 || !LiquidCatalog.IsStorableLiquid(item.def))
+                {
+                    continue;
+                }
+
+                float unitNutrition = item.def.IsNutritionGivingIngestible ? item.def.ingestible.CachedNutrition : 0f;
+                bool isFood = IsNutritiousAutoFeedDef(item.def, unitNutrition);
+
+                for (int tIdx = 0; tIdx < tankers.Count && !item.Destroyed && item.stackCount > 0; tIdx++)
+                {
+                    (Pawn tankerPawn, Hediff_HumanTank tank) = tankers[tIdx];
+                    if (!CanRouteCaravanItemIntoTank(tankerPawn, tank, item))
+                    {
+                        continue;
+                    }
+
+                    if (isFood && float.IsFinite(remainingSiphonableFoodNut))
+                    {
+                        int maxUnits = (int)MathF.Floor((remainingSiphonableFoodNut + 0.0001f) / unitNutrition);
+                        if (maxUnits <= 0)
+                        {
+                            break;
+                        }
+
+                        if (maxUnits < item.stackCount)
+                        {
+                            Thing split = item.SplitOff(maxUnits);
+                            int splitAdded = tank.TryAddLiquid(split);
+                            if (splitAdded > 0)
+                            {
+                                movedAny = true;
+                                remainingSiphonableFoodNut = MathF.Max(0f, remainingSiphonableFoodNut - splitAdded * unitNutrition);
+                            }
+
+                            if (!split.Destroyed && split.stackCount > 0 && split.holdingOwner == null)
+                            {
+                                inv.TryAdd(split, canMergeWithExistingStacks: true);
+                            }
+
+                            continue;
+                        }
+                    }
+
+                    int added = tank.TryAddLiquid(item);
+                    if (added > 0)
+                    {
+                        movedAny = true;
+                        if (isFood && float.IsFinite(remainingSiphonableFoodNut))
+                        {
+                            remainingSiphonableFoodNut = MathF.Max(0f, remainingSiphonableFoodNut - added * unitNutrition);
+                        }
+                    }
+                }
+            }
+        }
+
+        return movedAny;
+    }
+
+    private static void AccumulateTankNutritiousBatches(
         Pawn pawn,
         ThingOwner<Thing> chamber,
         bool tankHasRefrigeration,
-        ref float totalNutrition,
-        ref float minRotDays)
+        PlanetTile tile,
+        List<TankFoodBatch> batches)
     {
+        float chamberNutrition = 0f;
+        float chamberMinRotDays = float.PositiveInfinity;
+
         for (int i = 0; i < chamber.Count; i++)
         {
             Thing thing = chamber[i];
@@ -236,26 +614,29 @@ internal static class CaravanProjectionContext
                 continue;
             }
 
-            totalNutrition += unitNut * thing.stackCount;
+            chamberNutrition += unitNut * thing.stackCount;
 
             if (!tankHasRefrigeration)
             {
                 CompRottable? rot = thing.TryGetComp<CompRottable>();
                 if (rot != null)
                 {
-                    float days = rot.Stage == RotStage.Fresh
-                        ? MathF.Max(0f, rot.TicksUntilRotAtCurrentTemp / (float)GenDate.TicksPerDay)
-                        : 0f;
-                    if (days < minRotDays)
+                    float days = ComputeRotDaysAtTile(rot, tile);
+                    if (days < chamberMinRotDays)
                     {
-                        minRotDays = days;
+                        chamberMinRotDays = days;
                     }
                 }
             }
         }
+
+        if (chamberNutrition > 0f)
+        {
+            batches.Add(new TankFoodBatch(chamberNutrition, tankHasRefrigeration ? float.PositiveInfinity : chamberMinRotDays));
+        }
     }
 
-    private static float ComputeMinRotDaysFromTransferable(TransferableOneWay transferable, bool isRottable)
+    private static float ComputeMinRotDaysFromTransferable(TransferableOneWay transferable, bool isRottable, PlanetTile tile)
     {
         if (!isRottable)
         {
@@ -276,9 +657,7 @@ internal static class CaravanProjectionContext
             CompRottable? rot = thing.TryGetComp<CompRottable>();
             if (rot != null)
             {
-                float days = rot.Stage == RotStage.Fresh
-                    ? MathF.Max(0f, rot.TicksUntilRotAtCurrentTemp / (float)GenDate.TicksPerDay)
-                    : 0f;
+                float days = ComputeRotDaysAtTile(rot, tile);
                 if (days < minDays)
                 {
                     minDays = days;
@@ -289,117 +668,114 @@ internal static class CaravanProjectionContext
         return minDays;
     }
 
-    /// <summary>
-    /// Moves compatible liquid stacks from a single pawn's backpack inventory into their own tank
-    /// up to their configured capacity limit and liquid filter.
-    /// </summary>
-    public static void RouteOwnInventoryLiquidsIntoTank(Pawn? pawn)
+    private static float ComputeRotDaysAtTile(CompRottable rot, PlanetTile tile)
     {
-        if (pawn?.inventory?.innerContainer == null)
+        if (rot.Stage != RotStage.Fresh)
         {
-            return;
+            return 0f;
         }
 
-        Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
-        if (tank == null || tank.RemainingEffectiveCapacityLiters < TankMath.MinUnitLiters)
+        if (tile.Valid)
         {
-            return;
+            int approxTicks = DaysUntilRotCalculator.ApproxTicksUntilRot_AssumeTimePassesBy(rot, tile, null);
+            return approxTicks >= 72000000
+                ? float.PositiveInfinity
+                : MathF.Max(0f, approxTicks / (float)GenDate.TicksPerDay);
         }
 
-        ThingOwner<Thing> inv = pawn.inventory.innerContainer;
-        for (int i = inv.Count - 1; i >= 0; i--)
-        {
-            Thing item = inv[i];
-            if (item == null || item.Destroyed || item.stackCount <= 0 || !LiquidCatalog.IsStorableLiquid(item.def))
-            {
-                continue;
-            }
-
-            if (tank.EstimateCanAddCount(item.def, item.stackCount) > 0)
-            {
-                tank.TryAddLiquid(item);
-            }
-        }
+        int currentTicks = rot.TicksUntilRotAtCurrentTemp;
+        return currentTicks >= 72000000
+            ? float.PositiveInfinity
+            : MathF.Max(0f, currentTicks / (float)GenDate.TicksPerDay);
     }
 
-    /// <summary>
-    /// On caravan departure, tops up every compatible caravanner's tank from caravan inventories
-    /// (pack animals & colonists) up to each tanker's configured capacity limit and filter.
-    /// </summary>
-    public static void RouteCaravanLiquidsIntoTanks(Caravan? caravan)
+    private static Func<Dialog_FormCaravan, Map?>? CreateFormCaravanMapGetter()
     {
-        if (caravan == null)
+        try
         {
-            return;
-        }
-
-        List<Pawn> pawns = caravan.PawnsListForReading;
-        if (pawns == null || pawns.Count == 0)
-        {
-            return;
-        }
-
-        List<(Pawn Pawn, Hediff_HumanTank Tank)> tankers = new();
-        for (int i = 0; i < pawns.Count; i++)
-        {
-            Pawn p = pawns[i];
-            Hediff_HumanTank? tank = TankUtility.TryGetTank(p);
-            if (tank != null)
+            FieldInfo? mapField = typeof(Dialog_FormCaravan).GetField("map", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+            if (mapField == null || mapField.FieldType != typeof(Map))
             {
-                RouteOwnInventoryLiquidsIntoTank(p);
-                if (tank.RemainingEffectiveCapacityLiters >= TankMath.MinUnitLiters)
-                {
-                    tankers.Add((p, tank));
-                }
-            }
-        }
-
-        if (tankers.Count == 0)
-        {
-            return;
-        }
-
-        for (int pIdx = 0; pIdx < pawns.Count; pIdx++)
-        {
-            ThingOwner<Thing>? inv = pawns[pIdx]?.inventory?.innerContainer;
-            if (inv == null || inv.Count == 0)
-            {
-                continue;
+                return null;
             }
 
-            for (int itemIdx = inv.Count - 1; itemIdx >= 0; itemIdx--)
-            {
-                Thing item = inv[itemIdx];
-                if (item == null || item.Destroyed || item.stackCount <= 0 || !LiquidCatalog.IsStorableLiquid(item.def))
-                {
-                    continue;
-                }
-
-                for (int tIdx = 0; tIdx < tankers.Count && !item.Destroyed && item.stackCount > 0; tIdx++)
-                {
-                    Hediff_HumanTank tank = tankers[tIdx].Tank;
-                    if (tank.EstimateCanAddCount(item.def, item.stackCount) > 0)
-                    {
-                        tank.TryAddLiquid(item);
-                    }
-                }
-            }
+            ParameterExpression param = Expression.Parameter(typeof(Dialog_FormCaravan), "dlg");
+            MemberExpression access = Expression.Field(param, mapField);
+            return Expression.Lambda<Func<Dialog_FormCaravan, Map?>>(access, param).Compile();
+        }
+        catch (Exception ex)
+        {
+            HumanTankerLog.Warning($"Failed to bind Dialog_FormCaravan.map getter: {ex.Message}");
+            return null;
         }
     }
 }
 
-[HarmonyPatch(typeof(Dialog_FormCaravan), nameof(Dialog_FormCaravan.DoWindowContents), typeof(Rect))]
-public static class Patch_Dialog_FormCaravan_ProjectionScope
+/// <summary>
+/// Excludes Royalty/quest shuttles and drop pods (Dialog_LoadTransporters) from caravan tank mass discounts.
+/// </summary>
+[HarmonyPatch]
+public static class Patch_Dialog_LoadTransporters_ExcludeScope
 {
-    public static void Prefix(Dialog_FormCaravan __instance, out CaravanProjectionResult? __state)
+    [HarmonyTargetMethods]
+    public static IEnumerable<MethodBase> TargetMethods()
     {
-        CaravanProjectionResult? proj = CaravanProjectionContext.BuildFromTransferables(__instance?.transferables);
-        __state = CaravanProjectionContext.Push(proj);
+        MethodInfo? doWin = AccessTools.Method(typeof(Dialog_LoadTransporters), nameof(Dialog_LoadTransporters.DoWindowContents), [typeof(Rect)]);
+        if (doWin != null) yield return doWin;
+
+        MethodInfo? getMass = AccessTools.PropertyGetter(typeof(Dialog_LoadTransporters), "MassUsage");
+        if (getMass != null) yield return getMass;
     }
 
-    public static void Finalizer(CaravanProjectionResult? __state)
+    [HarmonyPrefix]
+    public static void Prefix() => CaravanProjectionContext.EnterTransporterDialog();
+
+    [HarmonyFinalizer]
+    public static void Finalizer() => CaravanProjectionContext.ExitTransporterDialog();
+}
+
+/// <summary>
+/// Narrowly scopes Dialog_FormCaravan projections around its dirty-cached getters (0 allocations on idle IMGUI frames,
+/// always fresh across Notify_TransferablesChanged and SelectApproximateBestTravelSupplies).
+/// </summary>
+[HarmonyPatch]
+public static class Patch_Dialog_FormCaravan_ProjectionGetters
+{
+    [HarmonyTargetMethods]
+    public static IEnumerable<MethodBase> TargetMethods()
     {
-        CaravanProjectionContext.Pop(__state);
+        string[] propNames = ["MassUsage", "MassCapacity", "DaysWorthOfFood", "TicksToArrive"];
+        for (int i = 0; i < propNames.Length; i++)
+        {
+            MethodInfo? getter = AccessTools.PropertyGetter(typeof(Dialog_FormCaravan), propNames[i]);
+            if (getter != null)
+            {
+                yield return getter;
+            }
+        }
+    }
+
+    [HarmonyPrefix]
+    public static void Prefix(Dialog_FormCaravan __instance, out (bool Pushed, CaravanProjectionResult? Previous) __state)
+    {
+        if (CaravanProjectionContext.Current != null)
+        {
+            __state = (false, null);
+            return;
+        }
+
+        PlanetTile tile = CaravanProjectionContext.GetTileForDialog(__instance);
+        CaravanProjectionResult? proj = CaravanProjectionContext.BuildFromTransferables(__instance?.transferables, tile);
+        __state = (true, CaravanProjectionContext.Push(proj));
+    }
+
+    [HarmonyFinalizer]
+    public static void Finalizer((bool Pushed, CaravanProjectionResult? Previous) __state)
+    {
+        if (__state.Pushed)
+        {
+            CaravanProjectionContext.Pop(__state.Previous);
+        }
     }
 }
 
@@ -408,7 +784,7 @@ public static class Patch_MassUtility_Capacity_TankFill
 {
     public static void Postfix(Pawn p, StringBuilder? explanation, ref float __result, bool __runOriginal)
     {
-        if (!__runOriginal || __result <= 0f || p == null)
+        if (!__runOriginal || CaravanProjectionContext.IsInTransporterDialog || __result <= 0f || p == null)
         {
             return;
         }
@@ -434,7 +810,7 @@ public static class Patch_MassUtility_Capacity_TankFill
         if (explanation != null)
         {
             float delta = __result - before;
-            explanation.AppendLine($"  - Human tank fill ({fillFrac * 100f:F0}%): {delta.ToStringMassOffset()}");
+            explanation.Append($"\n  - Human tank fill ({fillFrac * 100f:F0}%): {delta.ToStringMassOffset()}");
         }
     }
 }
@@ -444,13 +820,13 @@ public static class Patch_CollectionsMassCalculator_CapacityTransferables
 {
     public static void Prefix(List<TransferableOneWay> transferables, out (bool Pushed, CaravanProjectionResult? Previous) __state)
     {
-        if (CaravanProjectionContext.Current != null)
+        if (CaravanProjectionContext.IsInTransporterDialog || CaravanProjectionContext.Current != null)
         {
             __state = (false, null);
             return;
         }
 
-        CaravanProjectionResult? proj = CaravanProjectionContext.BuildFromTransferables(transferables);
+        CaravanProjectionResult? proj = CaravanProjectionContext.BuildFromTransferables(transferables, PlanetTile.Invalid);
         __state = (true, CaravanProjectionContext.Push(proj));
     }
 
@@ -468,12 +844,12 @@ public static class Patch_CollectionsMassCalculator_MassUsageTransferables
 {
     public static void Postfix(List<TransferableOneWay> transferables, bool includePawnsMass, ref float __result, bool __runOriginal)
     {
-        if (!__runOriginal || includePawnsMass || __result <= 0f || transferables == null || transferables.Count == 0)
+        if (!__runOriginal || CaravanProjectionContext.IsInTransporterDialog || includePawnsMass || __result <= 0f || transferables == null || transferables.Count == 0)
         {
             return;
         }
 
-        CaravanProjectionResult? proj = CaravanProjectionContext.Current ?? CaravanProjectionContext.BuildFromTransferables(transferables);
+        CaravanProjectionResult? proj = CaravanProjectionContext.Current ?? CaravanProjectionContext.BuildFromTransferables(transferables, PlanetTile.Invalid);
         if (proj == null || MathF.Abs(proj.MassSavingsKg) <= 0.001f)
         {
             return;
@@ -493,31 +869,38 @@ public static class Patch_CaravanTicksPerMoveUtility_TankMobility
             return;
         }
 
-        List<float>? tankerFills = null;
+        int activeHumanlikes = 0;
+        List<float>? activeTankerFills = null;
         for (int i = 0; i < pawns.Count; i++)
         {
             Pawn pawn = pawns[i];
+            if (pawn == null || pawn.Dead || pawn.Downed || pawn.RaceProps?.Humanlike != true)
+            {
+                continue;
+            }
+
+            activeHumanlikes++;
             Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
             if (tank == null)
             {
                 continue;
             }
 
-            tankerFills ??= new List<float>(4);
+            activeTankerFills ??= new List<float>(4);
             float fillFrac = CaravanProjectionContext.TryGetProjectedFill(pawn.thingIDNumber, out float projected)
                 ? projected
                 : tank.FillFraction;
-            tankerFills.Add(fillFrac);
+            activeTankerFills.Add(fillFrac);
         }
 
-        if (tankerFills == null || tankerFills.Count == 0)
+        if (activeHumanlikes <= 0 || activeTankerFills == null || activeTankerFills.Count == 0)
         {
             return;
         }
 
         float speedFactor = CaravanProjectionModel.ComputeCaravanSpeedFactor(
-            pawns.Count,
-            tankerFills,
+            activeHumanlikes,
+            activeTankerFills,
             HumanTankerMod.Settings);
 
         if (MathF.Abs(speedFactor - 1f) <= 0.005f)
@@ -528,8 +911,11 @@ public static class Patch_CaravanTicksPerMoveUtility_TankMobility
         __result = Math.Max(1, Mathf.RoundToInt(__result / speedFactor));
         if (explanation != null)
         {
+            float adjustedTilesPerDay = GenDate.TicksPerDay / (float)__result;
             explanation.AppendLine();
             explanation.Append($"  - Human tanker mobility: x{speedFactor:F2}");
+            explanation.AppendLine();
+            explanation.Append($"Adjusted speed with tankers: {adjustedTilesPerDay:0.#} tiles/day");
         }
     }
 }
@@ -537,21 +923,22 @@ public static class Patch_CaravanTicksPerMoveUtility_TankMobility
 [HarmonyPatch(typeof(DaysWorthOfFoodCalculator), nameof(DaysWorthOfFoodCalculator.ApproxDaysWorthOfFood), typeof(List<TransferableOneWay>), typeof(PlanetTile), typeof(IgnorePawnsInventoryMode), typeof(Faction), typeof(WorldPath), typeof(float), typeof(int))]
 public static class Patch_DaysWorthOfFood_Transferables
 {
-    public static void Postfix(List<TransferableOneWay>? transferables, ref float __result, bool __runOriginal)
+    public static void Postfix(List<TransferableOneWay>? transferables, PlanetTile tile, ref float __result, bool __runOriginal)
     {
-        if (!__runOriginal || transferables == null || transferables.Count == 0)
+        if (!__runOriginal || CaravanProjectionContext.IsInTransporterDialog || transferables == null || transferables.Count == 0)
         {
             return;
         }
 
-        CaravanProjectionResult? proj = CaravanProjectionContext.Current ?? CaravanProjectionContext.BuildFromTransferables(transferables);
+        CaravanProjectionResult? proj = CaravanProjectionContext.Current ?? CaravanProjectionContext.BuildFromTransferables(transferables, tile);
         if (proj == null || proj.TankerNutritionStates.Count == 0)
         {
             return;
         }
 
-        float totalBaseDaily = 0f;
-        float nonTankerDaily = 0f;
+        int ticksAbs = Find.TickManager?.TicksAbs ?? 0;
+        List<Pawn> selectedPawns = new();
+        bool hasLactatingFeeder = false;
 
         for (int i = 0; i < transferables.Count; i++)
         {
@@ -564,31 +951,46 @@ public static class Patch_DaysWorthOfFood_Transferables
             int count = Math.Min(t.CountToTransfer, t.things.Count);
             for (int p = 0; p < count; p++)
             {
-                if (t.things[p] is not Pawn pawn || pawn.Deathresting)
+                if (t.things[p] is Pawn pawn)
                 {
-                    continue;
+                    selectedPawns.Add(pawn);
+                    if (!hasLactatingFeeder && CaravanProjectionContext.IsLactatingFeeder(pawn))
+                    {
+                        hasLactatingFeeder = true;
+                    }
                 }
+            }
+        }
 
-                float daily = CaravanProjectionContext.ComputeBaseDailyNutritionNeed(pawn);
-                if (daily <= 0f)
-                {
-                    continue;
-                }
+        float totalSharedDaily = 0f;
+        float nonTankerSharedDaily = 0f;
+        for (int i = 0; i < selectedPawns.Count; i++)
+        {
+            Pawn pawn = selectedPawns[i];
+            if (!CaravanProjectionContext.NeedsSharedCaravanFood(pawn, tile, ticksAbs, hasLactatingFeeder))
+            {
+                continue;
+            }
 
-                totalBaseDaily += daily;
-                if (!TankUtility.HasTank(pawn))
-                {
-                    nonTankerDaily += daily;
-                }
+            float daily = CaravanProjectionContext.ComputeBaseDailyNutritionNeed(pawn);
+            if (daily <= 0f)
+            {
+                continue;
+            }
+
+            totalSharedDaily += daily;
+            if (!TankUtility.HasTank(pawn))
+            {
+                nonTankerSharedDaily += daily;
             }
         }
 
         __result = CaravanProjectionModel.ComputeAdjustedDaysWorthOfFood(
             __result,
-            totalBaseDaily,
-            nonTankerDaily,
+            totalSharedDaily,
+            nonTankerSharedDaily,
             proj.TankerNutritionStates,
-            proj.ProjectedIntoAutoFeedTanksNutrition,
+            proj.ProjectedFoodRemovedFromSharedNutrition,
             HumanTankerMod.Settings);
     }
 }
@@ -609,9 +1011,21 @@ public static class Patch_DaysWorthOfFood_Caravan
             return;
         }
 
+        int ticksAbs = Find.TickManager?.TicksAbs ?? 0;
+        PlanetTile tile = caravan.Tile;
+        bool hasLactatingFeeder = false;
+        for (int i = 0; i < pawns.Count; i++)
+        {
+            if (CaravanProjectionContext.IsLactatingFeeder(pawns[i]))
+            {
+                hasLactatingFeeder = true;
+                break;
+            }
+        }
+
         List<CaravanTankerSnapshot>? tankers = null;
-        float totalBaseDaily = 0f;
-        float nonTankerDaily = 0f;
+        float totalSharedDaily = 0f;
+        float nonTankerSharedDaily = 0f;
 
         for (int i = 0; i < pawns.Count; i++)
         {
@@ -621,23 +1035,22 @@ public static class Patch_DaysWorthOfFood_Caravan
                 continue;
             }
 
+            bool needsSharedFood = CaravanProjectionContext.NeedsSharedCaravanFood(pawn, tile, ticksAbs, hasLactatingFeeder);
+            float daily = needsSharedFood ? CaravanProjectionContext.ComputeBaseDailyNutritionNeed(pawn) : 0f;
             Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
+
             if (tank != null)
             {
                 tankers ??= new List<CaravanTankerSnapshot>(4);
-                tankers.Add(CaravanProjectionContext.BuildSnapshot(pawn, tank));
+                tankers.Add(CaravanProjectionContext.BuildSnapshot(pawn, tank, tile, needsSharedFood, daily));
             }
 
-            if (!pawn.Deathresting)
+            if (daily > 0f)
             {
-                float daily = CaravanProjectionContext.ComputeBaseDailyNutritionNeed(pawn);
-                if (daily > 0f)
+                totalSharedDaily += daily;
+                if (tank == null)
                 {
-                    totalBaseDaily += daily;
-                    if (tank == null)
-                    {
-                        nonTankerDaily += daily;
-                    }
+                    nonTankerSharedDaily += daily;
                 }
             }
         }
@@ -654,35 +1067,121 @@ public static class Patch_DaysWorthOfFood_Caravan
 
         __result = CaravanProjectionModel.ComputeAdjustedDaysWorthOfFood(
             __result,
-            totalBaseDaily,
-            nonTankerDaily,
+            totalSharedDaily,
+            nonTankerSharedDaily,
             proj.TankerNutritionStates,
-            projectedIntoAutoFeedTanksNutrition: 0f,
+            projectedFoodRemovedFromSharedNutrition: 0f,
             HumanTankerMod.Settings);
     }
 }
 
-[HarmonyPatch(typeof(JobDriver_PrepareCaravan_GatherItems), "MakeNewToils")]
-public static class Patch_JobDriver_PrepareCaravan_GatherItems_RouteToTank
+/// <summary>
+/// Prefers reachable compatible tanker caravanners as carrier when gathering routable caravan liquids,
+/// before falling back to pack animals.
+/// </summary>
+[HarmonyPatch(typeof(JobDriver_PrepareCaravan_GatherItems), "FindBestCarrier", typeof(bool))]
+public static class Patch_PrepareCaravan_FindBestCarrier_PreferTanker
 {
-    public static IEnumerable<Toil> Postfix(IEnumerable<Toil> toils, JobDriver_PrepareCaravan_GatherItems __instance)
+    public static void Postfix(JobDriver_PrepareCaravan_GatherItems __instance, bool onlyAnimals, ref Pawn? __result, bool __runOriginal)
     {
-        foreach (Toil toil in toils)
+        if (!__runOriginal || !onlyAnimals || __instance?.pawn == null)
         {
-            yield return toil;
+            return;
         }
 
-        Toil routeToTank = ToilMaker.MakeToil("RouteCaravanLiquidToTank");
-        routeToTank.defaultCompleteMode = ToilCompleteMode.Instant;
-        routeToTank.initAction = () =>
+        Thing? carriedOrTarget = __instance.pawn.carryTracker?.CarriedThing ?? __instance.ToHaul;
+        if (carriedOrTarget == null || !LiquidCatalog.IsStorableLiquid(carriedOrTarget.def))
         {
-            Pawn? carrier = __instance.Carrier;
-            if (carrier != null)
+            return;
+        }
+
+        Lord? lord = __instance.pawn.GetLord();
+        List<Pawn>? ownedPawns = lord?.ownedPawns;
+        if (ownedPawns == null || ownedPawns.Count == 0)
+        {
+            return;
+        }
+
+        bool allowFoodSiphon = !CaravanProjectionContext.HasNonAutoFeedEatersInLord(lord);
+        Pawn? bestTanker = null;
+        float bestDistSq = float.MaxValue;
+        IntVec3 origin = __instance.pawn.Position;
+
+        for (int i = 0; i < ownedPawns.Count; i++)
+        {
+            Pawn candidate = ownedPawns[i];
+            if (candidate == null || candidate.Dead || candidate.Downed)
             {
-                CaravanProjectionContext.RouteOwnInventoryLiquidsIntoTank(carrier);
+                continue;
             }
-        };
-        yield return routeToTank;
+
+            Hediff_HumanTank? tank = TankUtility.TryGetTank(candidate);
+            if (tank == null || !CaravanProjectionContext.CanRouteCaravanItemIntoTank(candidate, tank, carriedOrTarget, allowFoodSiphon))
+            {
+                continue;
+            }
+
+            if (!JobDriver_PrepareCaravan_GatherItems.IsUsableCarrier(candidate, __instance.pawn, allowColonists: true))
+            {
+                continue;
+            }
+
+            float distSq = (candidate.Position - origin).LengthHorizontalSquared;
+            if (distSq < bestDistSq && __instance.pawn.CanReach(candidate, PathEndMode.Touch, Danger.Some))
+            {
+                bestDistSq = distSq;
+                bestTanker = candidate;
+            }
+        }
+
+        if (bestTanker != null)
+        {
+            __result = bestTanker;
+        }
+    }
+}
+
+/// <summary>
+/// Routes newly packed compatible liquids straight into the carrier's / gatherer's tank immediately
+/// when transfer toils finish (before JumpToToil loops and before inventory encumbrance checks).
+/// </summary>
+[HarmonyPatch]
+public static class Patch_PrepareCaravan_GatherItems_ImmediateTankRoute
+{
+    [HarmonyTargetMethods]
+    public static IEnumerable<MethodBase> TargetMethods()
+    {
+        MethodInfo? place = AccessTools.Method(typeof(JobDriver_PrepareCaravan_GatherItems), "PlaceTargetInCarrierInventory");
+        if (place != null) yield return place;
+
+        MethodInfo? addHauled = AccessTools.Method(typeof(JobDriver_PrepareCaravan_GatherItems), "AddHauledItemsToCarrier", [typeof(Toil)]);
+        if (addHauled != null) yield return addHauled;
+
+        MethodInfo? haulInv = AccessTools.Method(typeof(JobDriver_PrepareCaravan_GatherItems), "HaulCaravanItemInInventory", [typeof(Toil)]);
+        if (haulInv != null) yield return haulInv;
+    }
+
+    [HarmonyPostfix]
+    public static void Postfix(JobDriver_PrepareCaravan_GatherItems __instance, Toil? __result, bool __runOriginal)
+    {
+        if (!__runOriginal || __result == null || __instance == null)
+        {
+            return;
+        }
+
+        __result.AddFinishAction(() =>
+        {
+            bool allowFoodSiphon = !CaravanProjectionContext.HasNonAutoFeedEatersInLord(__instance.pawn?.GetLord());
+            if (__instance.Carrier != null)
+            {
+                CaravanProjectionContext.RouteOwnInventoryLiquidsIntoTank(__instance.Carrier, allowFoodSiphon);
+            }
+
+            if (__instance.pawn != null && __instance.pawn != __instance.Carrier)
+            {
+                CaravanProjectionContext.RouteOwnInventoryLiquidsIntoTank(__instance.pawn, allowFoodSiphon);
+            }
+        });
     }
 }
 
@@ -696,6 +1195,43 @@ public static class Patch_CaravanMaker_MakeCaravan_FillTanks
             return;
         }
 
-        CaravanProjectionContext.RouteCaravanLiquidsIntoTanks(__result);
+        if (CaravanProjectionContext.RouteCaravanLiquidsIntoTanks(__result))
+        {
+            __result.RecacheInventory();
+        }
+    }
+}
+
+[HarmonyPatch(typeof(Caravan), nameof(Caravan.AddPawn), typeof(Pawn), typeof(bool))]
+public static class Patch_Caravan_AddPawn_FillTanks
+{
+    public static void Postfix(Caravan __instance, bool __runOriginal)
+    {
+        if (!__runOriginal || __instance == null)
+        {
+            return;
+        }
+
+        if (CaravanProjectionContext.RouteCaravanLiquidsIntoTanks(__instance))
+        {
+            __instance.RecacheInventory();
+        }
+    }
+}
+
+[HarmonyPatch(typeof(Caravan), nameof(Caravan.Notify_Merged), typeof(List<Caravan>))]
+public static class Patch_Caravan_NotifyMerged_FillTanks
+{
+    public static void Postfix(Caravan __instance, bool __runOriginal)
+    {
+        if (!__runOriginal || __instance == null)
+        {
+            return;
+        }
+
+        if (CaravanProjectionContext.RouteCaravanLiquidsIntoTanks(__instance))
+        {
+            __instance.RecacheInventory();
+        }
     }
 }
