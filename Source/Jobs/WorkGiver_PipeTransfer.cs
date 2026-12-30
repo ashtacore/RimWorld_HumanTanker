@@ -177,7 +177,7 @@ public sealed class WorkGiver_PipeTransfer : WorkGiver_Scanner
 
             if (group.parent is Thing parentThing)
             {
-                if (parentThing.Faction != null && parentThing.Faction != pawn.Faction)
+                if (parentThing.Faction != pawn.Faction)
                 {
                     continue;
                 }
