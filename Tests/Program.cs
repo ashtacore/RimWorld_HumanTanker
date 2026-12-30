@@ -31,6 +31,7 @@ internal static class Program
         Run("HoseVisualModel maps liquid colors, gates active hose jobs, and evaluates Bezier sag", TestHoseVisualModel);
         Run("TankJobGuardRules enforces mid-job FailOn safety across vat, fill, dispense, refuel, and pipe jobs", TestTankJobGuardRules);
         Run("FermentationRegistry seeds vanilla Wort->Beer, registers modded liquids, rejects solids, and scales yield/days", TestFermentationRegistry);
+        Run("CaravanProjectionModel simulates tank-first packing, mass/speed projections, and Auto-Feed vs -15% nutrition", TestCaravanProjectionModel);
 
         Console.WriteLine();
         Console.WriteLine($"HumanTanker.Tests: {_passed} passed, {_failed} failed.");
@@ -877,5 +878,134 @@ internal static class Program
         AssertEqual(true, LiquidFilterRules.IsStorableLiquid("VBE_WhiskeyMash", "whiskey mash", true, false, false, false), "WhiskeyMash recognized as storable liquid");
         AssertEqual(false, LiquidFilterRules.IsStorableLiquid("Plant_Mustard", "mustard", true, false, false, false), "Whole-token guard prevents mustard false positive");
         AssertEqual(false, LiquidFilterRules.IsStorableLiquid("ShipEngine", "engine", true, false, false, false), "Whole-token guard prevents engine/gin false positive");
+    }
+
+    private static void TestCaravanProjectionModel()
+    {
+        TankSettingsModel settings = new();
+
+        // 1. Empty 10L tanker (80% capacity limit = 8L) packing 200 Chemfuel (0.05L each = 10L): fills 8L (160 units), spills 2L
+        CaravanTankerSnapshot chemTanker = new()
+        {
+            PawnId = 101,
+            TotalCapacityLiters = 10f,
+            CapacityLimitFraction = 0.80f,
+            HasAutoFeed = false,
+            HasRefrigeration = false,
+            BaseDailyNutritionNeed = 1.6f,
+            AcceptsChamberA = def => def == "Chemfuel"
+        };
+        CaravanLiquidTransferItem chemfuelItem = new("Chemfuel", 0.05f, 0f, 200, false, false, float.PositiveInfinity);
+        CaravanProjectionResult chemProj = CaravanProjectionModel.Simulate([chemTanker], [chemfuelItem], settings);
+
+        AssertNear(8f, chemProj.TotalAllocatedLiters, 0.001f, "Allocates up to 80% capacity limit (8L)");
+        AssertNear(4f, chemProj.MassSavingsKg, 0.001f, "50% caravan weight factor saves 4kg on 8L packed into tank");
+        AssertNear(0.8f, chemProj.ProjectedFillFractionByPawnId[101], 0.001f, "Projects 80% post-fill fraction for speed & carry capacity");
+
+        // Caravan speed multiplier reflects projected 80% fill vs 1 regular pawn
+        float speedFactor = CaravanProjectionModel.ComputeCaravanSpeedFactor(2, [chemProj.ProjectedFillFractionByPawnId[101]], settings);
+        float expectedTankSpeed = TankMath.ComputeMoveSpeedFactor(settings, 0.8f);
+        AssertNear((1f + expectedTankSpeed) * 0.5f, speedFactor, 0.001f, "Averages projected tanker mobility across caravan pawns");
+
+        // 2. Non-AutoFeed tanker suffers -15% nutrition efficiency (vanilla 5.625 days -> 4.78125 days)
+        float nonAutoDays = CaravanProjectionModel.ComputeAdjustedDaysWorthOfFood(
+            vanillaDays: 5.625f,
+            totalBaseDailyNutritionAllPawns: 1.6f,
+            nonTankerBaseDailyNutrition: 0f,
+            tankerStates: chemProj.TankerNutritionStates,
+            projectedIntoAutoFeedTanksNutrition: 0f,
+            settings: settings);
+        AssertNear(5.625f * 0.85f, nonAutoDays, 0.005f, "Non-AutoFeed tanker DaysWorthOfFood reflects -15% feeding penalty");
+
+        // 3. Auto-Feed refrigerated tanker with 10 paste (9.0 nutrition) already in tank and 0 backpack food gets 5.625 days at 1.00x
+        CaravanTankerSnapshot autoFridge = new()
+        {
+            PawnId = 202,
+            TotalCapacityLiters = 10f,
+            CapacityLimitFraction = 1f,
+            HasAutoFeed = true,
+            HasRefrigeration = true,
+            BaseDailyNutritionNeed = 1.6f,
+            ChamberALiquidDef = "MealNutrientPaste",
+            ChamberALiters = 4.5f,
+            ExistingNutritiousNutrition = 9.0f,
+            ExistingNutritiousMinRotDays = 0.75f // Ignored because tank is refrigerated
+        };
+        CaravanProjectionResult fridgeProj = CaravanProjectionModel.Simulate([autoFridge], Array.Empty<CaravanLiquidTransferItem>(), settings);
+        float fridgeDays = CaravanProjectionModel.ComputeAdjustedDaysWorthOfFood(
+            vanillaDays: 0f,
+            totalBaseDailyNutritionAllPawns: 1.6f,
+            nonTankerBaseDailyNutrition: 0f,
+            tankerStates: fridgeProj.TankerNutritionStates,
+            projectedIntoAutoFeedTanksNutrition: 0f,
+            settings: settings);
+        AssertNear(5.625f, fridgeDays, 0.005f, "Refrigerated Auto-Feed tank food counted at full 1.00x efficiency without rot cap");
+
+        // 4. Unrefrigerated Auto-Feed tanker with paste rotting in 0.75 days is capped to 0.75 days
+        CaravanTankerSnapshot autoUnfridge = new()
+        {
+            PawnId = 203,
+            TotalCapacityLiters = 10f,
+            CapacityLimitFraction = 1f,
+            HasAutoFeed = true,
+            HasRefrigeration = false,
+            BaseDailyNutritionNeed = 1.6f,
+            ChamberALiquidDef = "MealNutrientPaste",
+            ChamberALiters = 4.5f,
+            ExistingNutritiousNutrition = 9.0f,
+            ExistingNutritiousMinRotDays = 0.75f
+        };
+        CaravanProjectionResult unfridgeProj = CaravanProjectionModel.Simulate([autoUnfridge], Array.Empty<CaravanLiquidTransferItem>(), settings);
+        float unfridgeDays = CaravanProjectionModel.ComputeAdjustedDaysWorthOfFood(
+            vanillaDays: 0f,
+            totalBaseDailyNutritionAllPawns: 1.6f,
+            nonTankerBaseDailyNutrition: 0f,
+            tankerStates: unfridgeProj.TankerNutritionStates,
+            projectedIntoAutoFeedTanksNutrition: 0f,
+            settings: settings);
+        AssertNear(0.75f, unfridgeDays, 0.005f, "Unrefrigerated Auto-Feed tank food capped by rot timer");
+
+        // 5. Mixed caravan: 1 Auto-Feed refrigerated tanker + 1 regular colonist, 10 paste (projected into tank) + 10 simple meals (in backpack)
+        // Vanilla saw 18.0 nutrition / 3.2/day = 5.625 days; both get 1.00x efficiency -> still 5.625 days!
+        CaravanTankerSnapshot emptyAutoFridge = new()
+        {
+            PawnId = 204,
+            TotalCapacityLiters = 10f,
+            CapacityLimitFraction = 1f,
+            HasAutoFeed = true,
+            HasRefrigeration = true,
+            BaseDailyNutritionNeed = 1.6f,
+            AcceptsChamberA = def => def == "MealNutrientPaste"
+        };
+        CaravanLiquidTransferItem pasteItem = new("MealNutrientPaste", 0.45f, 0.9f, 10, true, true, 0.75f);
+        CaravanProjectionResult mixedProj = CaravanProjectionModel.Simulate([emptyAutoFridge], [pasteItem], settings);
+        AssertNear(9.0f, mixedProj.ProjectedIntoAutoFeedTanksNutrition, 0.001f, "Tracks projected Auto-Feed nutrition");
+        float mixedDays = CaravanProjectionModel.ComputeAdjustedDaysWorthOfFood(
+            vanillaDays: 5.625f,
+            totalBaseDailyNutritionAllPawns: 3.2f,
+            nonTankerBaseDailyNutrition: 1.6f,
+            tankerStates: mixedProj.TankerNutritionStates,
+            projectedIntoAutoFeedTanksNutrition: mixedProj.ProjectedIntoAutoFeedTanksNutrition,
+            settings: settings);
+        AssertNear(5.625f, mixedDays, 0.005f, "Mixed caravan with Auto-Feed tank paste + backpack meals yields 5.625 days");
+
+        // 6. Dual Tank allocates two distinct caravan liquids into separate chambers
+        CaravanTankerSnapshot dual = new()
+        {
+            PawnId = 303,
+            TotalCapacityLiters = 20f,
+            CapacityLimitFraction = 1f,
+            IsDualTank = true,
+            ChambersLinked = false,
+            AcceptsChamberA = def => def == "Chemfuel",
+            AcceptsChamberB = def => def == "Milk"
+        };
+        CaravanProjectionResult dualProj = CaravanProjectionModel.Simulate(
+            [dual],
+            [new CaravanLiquidTransferItem("Chemfuel", 0.05f, 0f, 100, false, false, float.PositiveInfinity),
+             new CaravanLiquidTransferItem("Milk", 0.045f, 0.05f, 100, true, true, 14f)],
+            settings);
+        AssertNear(9.5f, dualProj.TotalAllocatedLiters, 0.01f, "Dual Tank allocates both Chemfuel (5L) and Milk (4.5L)");
+        AssertNear(0.475f, dualProj.ProjectedFillFractionByPawnId[303], 0.005f, "Dual Tank projects 47.5% combined fill");
     }
 }
