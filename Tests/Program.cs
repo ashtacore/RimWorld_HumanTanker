@@ -30,6 +30,7 @@ internal static class Program
         Run("EqualMilkingRules gates hand vs machine milking and resolves multi-net EM containers", TestEqualMilkingRules);
         Run("HoseVisualModel maps liquid colors, gates active hose jobs, and evaluates Bezier sag", TestHoseVisualModel);
         Run("TankJobGuardRules enforces mid-job FailOn safety across vat, fill, dispense, refuel, and pipe jobs", TestTankJobGuardRules);
+        Run("FermentationRegistry seeds vanilla Wort->Beer, registers modded liquids, rejects solids, and scales yield/days", TestFermentationRegistry);
 
         Console.WriteLine();
         Console.WriteLine($"HumanTanker.Tests: {_passed} passed, {_failed} failed.");
@@ -812,5 +813,47 @@ internal static class Program
         AssertEqual(false, TankJobGuardRules.IsPipeBuildingValidForActor(true, false, false, isBurning: true, true, true), "Burning pipe building fails");
         AssertEqual(false, TankJobGuardRules.IsPipeBuildingValidForActor(true, false, false, false, isOperational: false, true), "Unpowered/flicked-off pipe building fails");
         AssertEqual(false, TankJobGuardRules.IsPipeBuildingValidForActor(true, false, false, false, true, matchesExpectedFaction: false), "Wrong-faction pipe building fails");
+    }
+
+    private static void TestFermentationRegistry()
+    {
+        FermentationRegistry reg = new();
+        AssertEqual(true, reg.IsFermentable("Wort"), "Vanilla Wort seed registered");
+        AssertEqual(true, reg.TryGetRecipe("Wort", out FermentationRecipe wortRecipe), "Resolves vanilla Wort recipe");
+        AssertEqual("Beer", wortRecipe.OutputDefName, "Vanilla Wort maps to Beer");
+
+        // Vanilla seed cannot be overwritten
+        AssertEqual(false, reg.TryRegister(new FermentationRecipe("Wort", "Mod_Ale", 4f, 2f), true, true, true, false, false), "Does not overwrite vanilla Wort seed");
+
+        // Valid modded liquid alcohol recipe (e.g. VBE wine / multi-stage whiskey aging)
+        AssertEqual(true, reg.TryRegister(new FermentationRecipe("VBE_Must", "VBE_Wine", 12f, 1f), true, true, true, false, false), "Registers modded wine fermentation");
+        AssertEqual(true, reg.TryRegister(new FermentationRecipe("VBE_WhiskeyMash", "VBE_Whiskey", 18f, 0.5f), true, true, true, false, false), "Registers non-1:1 whiskey fermentation");
+        AssertEqual(true, reg.TryRegister(new FermentationRecipe("VBE_Whiskey", "VBE_DoubleWhiskey", 24f, 1f), true, true, true, false, false), "Allows valid multi-stage aging chain");
+        AssertEqual(false, reg.TryRegister(new FermentationRecipe("VBE_DoubleWhiskey", "VBE_WhiskeyMash", 6f, 1f), true, true, true, false, false), "Rejects multi-step recipe cycle (Mash -> Whiskey -> Double -> Mash)");
+        AssertEqual(false, reg.TryRegister(new FermentationRecipe("VBE_Wine", "VBE_Must", 6f, 1f), true, true, true, false, false), "Rejects 2-step recipe cycle (Must -> Wine -> Must)");
+
+        // Rejects solids, non-ingestibles, powered machines, multi-ingredient, and instant crafting
+        AssertEqual(false, reg.TryRegister(new FermentationRecipe("Milk", "VCE_Cheese", 6f, 1f), true, outputIsStorableLiquid: false, true, false, false), "Rejects liquid-to-solid cheese aging");
+        AssertEqual(false, reg.TryRegister(new FermentationRecipe("RawMeat", "CuredMeat", 6f, 1f), inputIsStorableLiquid: false, outputIsStorableLiquid: false, true, false, false), "Rejects solid meat curing");
+        AssertEqual(false, reg.TryRegister(new FermentationRecipe("Chemfuel", "Neutroamine", 2f, 1f), true, true, outputIsIngestible: false, false, false), "Rejects non-ingestible industrial fluid transmutation");
+        AssertEqual(false, reg.TryRegister(new FermentationRecipe("Mod_Mash", "Mod_Spirits", 6f, 1f), true, true, true, requiresPower: true, false), "Rejects powered machine processes");
+        AssertEqual(false, reg.TryRegister(new FermentationRecipe("Mod_Mash2", "Mod_Spirits2", 6f, 1f), true, true, true, false, isMultiIngredient: true), "Rejects multi-ingredient processes");
+        AssertEqual(false, reg.TryRegister(new FermentationRecipe("Mod_Fast", "Mod_Drink", 0.05f, 1f), true, true, true, false, false), "Rejects sub-0.25-day non-fermentation processes");
+
+        // Proportional scaling with configured FermentationDays setting
+        AssertEqual(true, reg.TryGetRecipe("VBE_Must", out FermentationRecipe wineRecipe), "Looks up VBE_Must");
+        AssertNear(3f, FermentationRegistry.ComputeEffectiveDays(wortRecipe, configuredVanillaDays: 3f), 0.001f, "Vanilla Wort uses configured days");
+        AssertNear(6f, FermentationRegistry.ComputeEffectiveDays(wineRecipe, configuredVanillaDays: 3f), 0.001f, "Modded 12-day wine scales proportionally to 6 days at 0.5x setting");
+
+        // Non-1:1 yield ratio math
+        AssertEqual(10, FermentationRegistry.ComputeOutputCount(20, 0.5f), "20 mash at 0.5 ratio produces 10 spirits");
+        AssertEqual(1, FermentationRegistry.ComputeOutputCount(1, 0.5f), "Single unit batch floors output to 1 rather than destroying batch");
+        AssertEqual(0, FermentationRegistry.ComputeOutputCount(0, 1f), "Zero input produces zero output");
+
+        // Modded must/mash/spirit liquid token eligibility without false positives
+        AssertEqual(true, LiquidFilterRules.IsStorableLiquid("VBE_Must", "must", true, false, false, false), "VBE_Must recognized as storable liquid");
+        AssertEqual(true, LiquidFilterRules.IsStorableLiquid("VBE_WhiskeyMash", "whiskey mash", true, false, false, false), "WhiskeyMash recognized as storable liquid");
+        AssertEqual(false, LiquidFilterRules.IsStorableLiquid("Plant_Mustard", "mustard", true, false, false, false), "Whole-token guard prevents mustard false positive");
+        AssertEqual(false, LiquidFilterRules.IsStorableLiquid("ShipEngine", "engine", true, false, false, false), "Whole-token guard prevents engine/gin false positive");
     }
 }

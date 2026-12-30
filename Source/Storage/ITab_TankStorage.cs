@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using HumanTanker.Implants;
+using HumanTanker.Integrations;
 using RimWorld;
 using UnityEngine;
 using Verse;
@@ -262,7 +263,7 @@ public sealed class ITab_TankStorage : ITab
             return string.Empty;
         }
 
-        if (tank.HasFermentation && string.Equals(fluid.defName, "Wort", StringComparison.Ordinal))
+        if (tank.HasFermentation && FermentationCatalog.IsFermentable(fluid))
         {
             return $" · Ferment {fermentProgress * 100f:F0}%";
         }

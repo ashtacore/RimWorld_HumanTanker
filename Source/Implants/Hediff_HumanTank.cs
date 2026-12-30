@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using HumanTanker.Core;
+using HumanTanker.Integrations;
 using HumanTanker.Mod;
 using HumanTanker.Rendering;
 using HumanTanker.Storage;
@@ -478,14 +479,14 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
         }
 
         int added = 0;
-        bool isWort = string.Equals(source.def.defName, "Wort", StringComparison.Ordinal);
+        bool isFermentable = FermentationCatalog.IsFermentable(source.def);
         if (plan.AddToChamberA > 0)
         {
-            int existingWortA = isWort ? CountDefInChamber(_chamberA, source.def) : 0;
+            int existingFermentableA = isFermentable ? CountDefInChamber(_chamberA, source.def) : 0;
             int addedA = TransferToChamber(source, _chamberA, plan.AddToChamberA);
-            if (isWort && addedA > 0)
+            if (isFermentable && addedA > 0)
             {
-                _fermentationProgressA = TankAttachmentLogic.DiluteFermentationProgress(_fermentationProgressA, existingWortA, addedA);
+                _fermentationProgressA = TankAttachmentLogic.DiluteFermentationProgress(_fermentationProgressA, existingFermentableA, addedA);
             }
 
             added += addedA;
@@ -493,11 +494,11 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
 
         if (plan.AddToChamberB > 0 && !source.Destroyed && source.stackCount > 0)
         {
-            int existingWortB = isWort ? CountDefInChamber(_chamberB, source.def) : 0;
+            int existingFermentableB = isFermentable ? CountDefInChamber(_chamberB, source.def) : 0;
             int addedB = TransferToChamber(source, _chamberB, plan.AddToChamberB);
-            if (isWort && addedB > 0)
+            if (isFermentable && addedB > 0)
             {
-                _fermentationProgressB = TankAttachmentLogic.DiluteFermentationProgress(_fermentationProgressB, existingWortB, addedB);
+                _fermentationProgressB = TankAttachmentLogic.DiluteFermentationProgress(_fermentationProgressB, existingFermentableB, addedB);
             }
 
             added += addedB;
@@ -941,7 +942,7 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
         for (int i = 0; i < chamber.Count; i++)
         {
             Thing thing = chamber[i];
-            if (thing != null && !thing.Destroyed && string.Equals(thing.def.defName, "Wort", StringComparison.Ordinal))
+            if (thing != null && !thing.Destroyed && FermentationCatalog.IsFermentable(thing.def))
             {
                 return true;
             }
@@ -972,67 +973,84 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
             return;
         }
 
-        ThingDef? wortDef = DefDatabase<ThingDef>.GetNamedSilentFail("Wort");
-        ThingDef? beerDef = DefDatabase<ThingDef>.GetNamedSilentFail("Beer");
-        if (wortDef == null || beerDef == null)
-        {
-            return;
-        }
-
-        ProcessChamberFermentation(_chamberA, ref _fermentationProgressA, elapsedTicks, wortDef, beerDef);
+        ProcessChamberFermentation(_chamberA, ref _fermentationProgressA, elapsedTicks);
         if (IsDualTank)
         {
-            ProcessChamberFermentation(_chamberB, ref _fermentationProgressB, elapsedTicks, wortDef, beerDef);
+            ProcessChamberFermentation(_chamberB, ref _fermentationProgressB, elapsedTicks);
         }
     }
 
     private static void ProcessChamberFermentation(
         ThingOwner<Thing> chamber,
         ref float progress,
-        int elapsedTicks,
-        ThingDef wortDef,
-        ThingDef beerDef)
+        int elapsedTicks)
     {
-        int totalWort = 0;
+        ThingDef? inputDef = null;
+        FermentationRecipe recipe = default;
+        ThingDef? outputDef = null;
+        int totalInput = 0;
+
         for (int i = 0; i < chamber.Count; i++)
         {
-            if (chamber[i]?.def == wortDef && !chamber[i].Destroyed)
+            Thing thing = chamber[i];
+            if (thing == null || thing.Destroyed)
             {
-                totalWort += chamber[i].stackCount;
+                continue;
+            }
+
+            if (inputDef == null)
+            {
+                if (FermentationCatalog.TryGetRecipe(thing.def, out recipe, out outputDef) && outputDef != null)
+                {
+                    inputDef = thing.def;
+                    totalInput += thing.stackCount;
+                }
+            }
+            else if (thing.def == inputDef)
+            {
+                totalInput += thing.stackCount;
             }
         }
+
+        float effectiveDays = inputDef != null
+            ? FermentationRegistry.ComputeEffectiveDays(recipe, HumanTankerMod.Settings.FermentationDays)
+            : HumanTankerMod.Settings.FermentationDays;
 
         FermentationStepResult step = TankAttachmentLogic.AdvanceFermentation(
             progress,
             elapsedTicks,
-            HumanTankerMod.Settings.FermentationDays,
+            effectiveDays,
             hasFermentation: true,
-            hasFermentableContent: totalWort > 0);
+            hasFermentableContent: totalInput > 0);
 
         progress = step.NewProgress;
-        if (!step.Completed || totalWort <= 0)
+        if (!step.Completed || totalInput <= 0 || inputDef == null || outputDef == null)
         {
             return;
         }
 
         for (int i = chamber.Count - 1; i >= 0; i--)
         {
-            if (chamber[i]?.def == wortDef)
+            if (chamber[i]?.def == inputDef)
             {
-                Thing wort = chamber[i];
-                chamber.Remove(wort);
-                wort.Destroy();
+                Thing input = chamber[i];
+                chamber.Remove(input);
+                input.Destroy();
             }
         }
 
-        int remainingBeer = totalWort;
-        while (remainingBeer > 0)
+        int remainingOutput = FermentationRegistry.ComputeOutputCount(totalInput, recipe.YieldRatio);
+        int stackLimit = Math.Max(1, outputDef.stackLimit);
+        ThingDef? outputStuff = outputDef.MadeFromStuff ? GenStuff.DefaultStuffFor(outputDef) : null;
+        while (remainingOutput > 0)
         {
-            int stackSize = Math.Min(remainingBeer, beerDef.stackLimit);
-            Thing beer = ThingMaker.MakeThing(beerDef);
-            beer.stackCount = stackSize;
-            chamber.TryAdd(beer, canMergeWithExistingStacks: true);
-            remainingBeer -= stackSize;
+            int stackSize = Math.Min(remainingOutput, stackLimit);
+            Thing product = ThingMaker.MakeThing(outputDef, outputStuff);
+            product.stackCount = stackSize;
+            CompQuality? quality = product.TryGetComp<CompQuality>();
+            quality?.SetQuality(QualityCategory.Normal, ArtGenerationContext.Colony);
+            chamber.TryAdd(product, canMergeWithExistingStacks: true);
+            remainingOutput -= stackSize;
         }
     }
 
