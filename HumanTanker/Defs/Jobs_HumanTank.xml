@@ -42,6 +42,27 @@
     <allowOpportunisticPrefix>true</allowOpportunisticPrefix>
   </JobDef>
 
+  <JobDef>
+    <defName>HumanTanker_FeedFromTanker</defName>
+    <driverClass>HumanTanker.Jobs.JobDriver_FeedFromTanker</driverClass>
+    <reportString>feeding directly from TargetA.</reportString>
+    <allowOpportunisticPrefix>true</allowOpportunisticPrefix>
+  </JobDef>
+
+  <JobDef>
+    <defName>HumanTanker_FeedOtherFromTank</defName>
+    <driverClass>HumanTanker.Jobs.JobDriver_FeedOtherFromTank</driverClass>
+    <reportString>feeding TargetA from tank.</reportString>
+    <allowOpportunisticPrefix>true</allowOpportunisticPrefix>
+  </JobDef>
+
+  <JobDef>
+    <defName>HumanTanker_RefuelFromVat</defName>
+    <driverClass>HumanTanker.Jobs.JobDriver_RefuelFromVat</driverClass>
+    <reportString>refueling TargetA from TargetB.</reportString>
+    <allowOpportunisticPrefix>true</allowOpportunisticPrefix>
+  </JobDef>
+
   <WorkTypeDef>
     <defName>HumanTanker_TankFill</defName>
     <labelShort>Tank fill</labelShort>

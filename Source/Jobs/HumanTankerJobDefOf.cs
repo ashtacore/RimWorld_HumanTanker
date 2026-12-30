@@ -12,6 +12,9 @@ public static class HumanTankerJobDefOf
     public static JobDef HumanTanker_DrawFromVat = null!;
     public static JobDef HumanTanker_FillFromPipeNet = null!;
     public static JobDef HumanTanker_PumpToPipeNet = null!;
+    public static JobDef HumanTanker_FeedFromTanker = null!;
+    public static JobDef HumanTanker_FeedOtherFromTank = null!;
+    public static JobDef HumanTanker_RefuelFromVat = null!;
     public static WorkTypeDef HumanTanker_TankFill = null!;
     public static WorkTypeDef HumanTanker_TankDispense = null!;
     public static WorkGiverDef HumanTanker_WorkGiver_FillTank = null!;

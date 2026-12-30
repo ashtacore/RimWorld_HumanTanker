@@ -13,6 +13,7 @@ public static class HumanTankerDefOf
     public static ThingDef HumanTanker_RefrigerationUnit = null!;
     public static ThingDef HumanTanker_CompressionValve = null!;
     public static ThingDef HumanTanker_FermentationModule = null!;
+    public static ThingDef HumanTanker_MultiFeederManifold = null!;
     public static ThoughtDef HumanTanker_LivingTankThought = null!;
     public static BodyPartDef Stomach = null!;
     public static BodyPartDef Kidney = null!;

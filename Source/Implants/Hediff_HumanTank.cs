@@ -27,9 +27,13 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
     private bool _hasRefrigeration;
     private bool _hasCompressionValve;
     private bool _hasFermentation;
+    private bool _hasMultiFeeder;
     private float _fermentationProgressA;
     private float _fermentationProgressB;
     private KidneySide? _occupiedKidneySide;
+
+    // In-memory registry of external feeder pawn IDs currently claiming a port on this tank
+    private readonly HashSet<int> _activeExternalFeederIds = new();
 
     public Hediff_HumanTank()
     {
@@ -178,6 +182,229 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
     {
         get => _hasFermentation;
         set => _hasFermentation = value;
+    }
+
+    public bool HasMultiFeeder
+    {
+        get => _hasMultiFeeder;
+        set => _hasMultiFeeder = value;
+    }
+
+    public int ActiveExternalFeederCount
+    {
+        get
+        {
+            PruneStaleExternalFeeders();
+            return _activeExternalFeederIds.Count;
+        }
+    }
+
+    public bool IsTankerUsingOwnTankOrWorking()
+    {
+        JobDef? cur = pawn?.CurJobDef;
+        if (cur == null)
+        {
+            return false;
+        }
+
+        return cur != JobDefOf.Wait
+            && cur != JobDefOf.Wait_Wander
+            && cur != JobDefOf.GotoWander
+            && cur != JobDefOf.LayDown
+            && cur != JobDefOf.Wait_MaintainPosture;
+    }
+
+    public bool CanAcceptExternalFeeder(Pawn? feeder)
+    {
+        if (feeder == null || pawn == null || feeder == pawn)
+        {
+            return false;
+        }
+
+        PruneStaleExternalFeeders();
+        bool alreadyClaimed = _activeExternalFeederIds.Contains(feeder.thingIDNumber);
+        return DirectTankFeedRules.CanClaimFeederPort(
+            hasMultiFeeder: _hasMultiFeeder,
+            tankerUsingOwnTankOrWorking: IsTankerUsingOwnTankOrWorking(),
+            currentExternalFeederCount: _activeExternalFeederIds.Count,
+            alreadyClaimedByFeeder: alreadyClaimed);
+    }
+
+    public bool TryClaimFeederPort(Pawn? feeder)
+    {
+        if (!CanAcceptExternalFeeder(feeder) || feeder == null)
+        {
+            return false;
+        }
+
+        _activeExternalFeederIds.Add(feeder.thingIDNumber);
+        return true;
+    }
+
+    public void ReleaseFeederPort(int feederPawnId)
+    {
+        _activeExternalFeederIds.Remove(feederPawnId);
+    }
+
+    private void PruneStaleExternalFeeders()
+    {
+        if (_activeExternalFeederIds.Count == 0)
+        {
+            return;
+        }
+
+        Map? map = pawn?.MapHeld;
+        if (map == null)
+        {
+            _activeExternalFeederIds.Clear();
+            return;
+        }
+
+        IReadOnlyList<Pawn> spawned = map.mapPawns.AllPawnsSpawned;
+        List<int>? stale = null;
+        foreach (int feederId in _activeExternalFeederIds)
+        {
+            bool stillActive = false;
+            for (int i = 0; i < spawned.Count; i++)
+            {
+                Pawn candidate = spawned[i];
+                if (candidate != null
+                    && candidate.thingIDNumber == feederId
+                    && !candidate.Dead
+                    && candidate.CurJob != null
+                    && candidate.CurJob.def?.defName == "HumanTanker_FeedFromTanker"
+                    && candidate.CurJob.targetA.Thing == pawn)
+                {
+                    stillActive = true;
+                    break;
+                }
+            }
+
+            if (!stillActive)
+            {
+                stale ??= new List<int>(2);
+                stale.Add(feederId);
+            }
+        }
+
+        if (stale != null)
+        {
+            for (int i = 0; i < stale.Count; i++)
+            {
+                _activeExternalFeederIds.Remove(stale[i]);
+            }
+        }
+    }
+
+    public Thing? FindEdibleNutritiousSampleFor(Pawn eater, Pawn? getter)
+    {
+        if (eater == null || eater.Dead)
+        {
+            return null;
+        }
+
+        Thing? found = FindEdibleInChamber(_chamberA, eater, getter);
+        if (found != null)
+        {
+            return found;
+        }
+
+        return IsDualTank ? FindEdibleInChamber(_chamberB, eater, getter) : null;
+    }
+
+    public float TryConsumeDirectFeedFor(Pawn eater, Pawn? getter, float nutritionWanted)
+    {
+        if (eater?.needs?.food == null || eater.Dead || nutritionWanted <= 0f)
+        {
+            return 0f;
+        }
+
+        float gained = ConsumeDirectFeedFromChamber(_chamberA, eater, getter, nutritionWanted);
+        if (IsDualTank && gained < nutritionWanted - 0.01f)
+        {
+            gained += ConsumeDirectFeedFromChamber(_chamberB, eater, getter, nutritionWanted - gained);
+        }
+
+        return gained;
+    }
+
+    private static Thing? FindEdibleInChamber(ThingOwner<Thing> chamber, Pawn eater, Pawn? getter)
+    {
+        for (int i = chamber.Count - 1; i >= 0; i--)
+        {
+            Thing thing = chamber[i];
+            if (thing == null || thing.Destroyed || thing.stackCount <= 0 || thing.def.ingestible == null)
+            {
+                continue;
+            }
+
+            bool isHemogen = string.Equals(thing.def.defName, "HemogenPack", StringComparison.Ordinal);
+            bool isNeverForNutrition = thing.def.ingestible.preferability == FoodPreferability.NeverForNutrition;
+            float unitNutrition = thing.GetStatValue(StatDefOf.Nutrition);
+            bool willEat = FoodUtility.WillEat(eater, thing, getter, careIfNotAcceptableForTitle: false);
+
+            if (TankAttachmentLogic.IsEligibleForAutoFeedFood(
+                    thing.IngestibleNow,
+                    thing.def.IsDrug,
+                    isNeverForNutrition,
+                    isHemogen,
+                    unitNutrition,
+                    willEat))
+            {
+                return thing;
+            }
+        }
+
+        return null;
+    }
+
+    private static float ConsumeDirectFeedFromChamber(ThingOwner<Thing> chamber, Pawn eater, Pawn? getter, float nutritionWanted)
+    {
+        if (eater.needs?.food == null || nutritionWanted <= 0f)
+        {
+            return 0f;
+        }
+
+        float gainedTotal = 0f;
+        for (int i = chamber.Count - 1; i >= 0 && gainedTotal < nutritionWanted - 0.01f; i--)
+        {
+            Thing thing = chamber[i];
+            if (thing == null || thing.Destroyed || thing.stackCount <= 0 || thing.def.ingestible == null)
+            {
+                continue;
+            }
+
+            bool isHemogen = string.Equals(thing.def.defName, "HemogenPack", StringComparison.Ordinal);
+            bool isNeverForNutrition = thing.def.ingestible.preferability == FoodPreferability.NeverForNutrition;
+            float unitNutrition = thing.GetStatValue(StatDefOf.Nutrition);
+            bool willEat = FoodUtility.WillEat(eater, thing, getter, careIfNotAcceptableForTitle: false);
+
+            if (!TankAttachmentLogic.IsEligibleForAutoFeedFood(
+                    thing.IngestibleNow,
+                    thing.def.IsDrug,
+                    isNeverForNutrition,
+                    isHemogen,
+                    unitNutrition,
+                    willEat))
+            {
+                continue;
+            }
+
+            float remainingWanted = nutritionWanted - gainedTotal;
+            float gained = thing.Ingested(eater, remainingWanted);
+            if (gained > 0f)
+            {
+                eater.needs.food.CurLevel = MathF.Min(eater.needs.food.MaxLevel, eater.needs.food.CurLevel + gained);
+                gainedTotal += gained;
+            }
+
+            if (thing.Destroyed || thing.stackCount <= 0)
+            {
+                chamber.Remove(thing);
+            }
+        }
+
+        return gainedTotal;
     }
 
     public KidneySide? OccupiedKidneySide
@@ -407,6 +634,7 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
         TankAttachmentKind.Refrigeration => _hasRefrigeration,
         TankAttachmentKind.CompressionValve => _hasCompressionValve,
         TankAttachmentKind.Fermentation => _hasFermentation,
+        TankAttachmentKind.MultiFeeder => _hasMultiFeeder,
         _ => false
     };
 
@@ -431,6 +659,9 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
                     _fermentationProgressB = 0f;
                 }
                 break;
+            case TankAttachmentKind.MultiFeeder:
+                _hasMultiFeeder = enabled;
+                break;
         }
     }
 
@@ -441,11 +672,12 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
     {
         get
         {
-            List<string> mods = new(4);
+            List<string> mods = new(5);
             if (_hasAutoFeed) mods.Add("Auto-Feed");
             if (_hasRefrigeration) mods.Add("Refrigerated");
             if (_hasCompressionValve) mods.Add("Compressed");
             if (_hasFermentation) mods.Add("Fermentation");
+            if (_hasMultiFeeder) mods.Add("Multi-Feeder");
 
             string baseTip = base.TipStringExtra;
             if (mods.Count == 0)
@@ -520,8 +752,10 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
         _hasRefrigeration = false;
         _hasCompressionValve = false;
         _hasFermentation = false;
+        _hasMultiFeeder = false;
         _fermentationProgressA = 0f;
         _fermentationProgressB = 0f;
+        _activeExternalFeederIds.Clear();
     }
 
     public void VentChamber(VentTarget target, bool spawnFuelFilth = true, bool allowDestroyIfUnspawned = false)
@@ -708,6 +942,7 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
         Scribe_Values.Look(ref _hasRefrigeration, "hasRefrigeration", false);
         Scribe_Values.Look(ref _hasCompressionValve, "hasCompressionValve", false);
         Scribe_Values.Look(ref _hasFermentation, "hasFermentation", false);
+        Scribe_Values.Look(ref _hasMultiFeeder, "hasMultiFeeder", false);
         Scribe_Values.Look(ref _fermentationProgressA, "fermentationProgressA", 0f);
         Scribe_Values.Look(ref _fermentationProgressB, "fermentationProgressB", 0f);
         Scribe_Values.Look(ref _occupiedKidneySide, "occupiedKidneySide", null);
@@ -767,14 +1002,17 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
             if (_hasRefrigeration) GenPlace.TryPlaceThing(ThingMaker.MakeThing(HumanTankerDefOf.HumanTanker_RefrigerationUnit), pos, map, ThingPlaceMode.Near);
             if (_hasCompressionValve) GenPlace.TryPlaceThing(ThingMaker.MakeThing(HumanTankerDefOf.HumanTanker_CompressionValve), pos, map, ThingPlaceMode.Near);
             if (_hasFermentation) GenPlace.TryPlaceThing(ThingMaker.MakeThing(HumanTankerDefOf.HumanTanker_FermentationModule), pos, map, ThingPlaceMode.Near);
+            if (_hasMultiFeeder) GenPlace.TryPlaceThing(ThingMaker.MakeThing(HumanTankerDefOf.HumanTanker_MultiFeederManifold), pos, map, ThingPlaceMode.Near);
         }
 
         _hasAutoFeed = false;
         _hasRefrigeration = false;
         _hasCompressionValve = false;
         _hasFermentation = false;
+        _hasMultiFeeder = false;
         _fermentationProgressA = 0f;
         _fermentationProgressB = 0f;
+        _activeExternalFeederIds.Clear();
     }
 
     private void TryProcessAutoFeed()

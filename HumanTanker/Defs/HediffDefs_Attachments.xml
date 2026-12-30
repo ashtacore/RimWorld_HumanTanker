@@ -223,4 +223,60 @@
       <li>Stomach</li>
     </appliedOnFixedBodyParts>
   </RecipeDef>
+
+  <!-- Multi-Feeder Manifold -->
+  <ThingDef ParentName="BodyPartBionicBase">
+    <defName>HumanTanker_MultiFeederManifold</defName>
+    <techHediffsTags Inherit="False" />
+    <label>tank multi-feeder manifold</label>
+    <description>A three-port bionic liquid distribution manifold for a human liquid tank. Allows up to three pawns to directly feed from the host simultaneously, or two pawns to feed while the host works or uses their tank.</description>
+    <descriptionHyperlinks>
+      <RecipeDef>HumanTanker_InstallMultiFeeder</RecipeDef>
+    </descriptionHyperlinks>
+    <costList>
+      <Plasteel>20</Plasteel>
+      <ComponentIndustrial>4</ComponentIndustrial>
+    </costList>
+    <graphicData>
+      <texPath>Things/Implants/HumanTanker_MultiFeederManifold</texPath>
+      <graphicClass>Graphic_Single</graphicClass>
+      <color>(255,255,255)</color>
+    </graphicData>
+    <statBases>
+      <Mass>0.8</Mass>
+      <WorkToMake>14000</WorkToMake>
+    </statBases>
+    <recipeMaker>
+      <researchPrerequisite>Bionics</researchPrerequisite>
+    </recipeMaker>
+  </ThingDef>
+
+  <RecipeDef ParentName="SurgeryInstallImplantBase">
+    <defName>HumanTanker_InstallMultiFeeder</defName>
+    <workerClass>HumanTanker.Implants.Recipe_InstallMultiFeeder</workerClass>
+    <label>install tank multi-feeder manifold</label>
+    <description>Attach a three-port multi-feeder manifold to an installed human liquid tank.</description>
+    <descriptionHyperlinks>
+      <ThingDef>HumanTanker_MultiFeederManifold</ThingDef>
+    </descriptionHyperlinks>
+    <jobString>Installing tank multi-feeder manifold.</jobString>
+    <ingredients>
+      <li>
+        <filter>
+          <thingDefs>
+            <li>HumanTanker_MultiFeederManifold</li>
+          </thingDefs>
+        </filter>
+        <count>1</count>
+      </li>
+    </ingredients>
+    <fixedIngredientFilter>
+      <thingDefs>
+        <li>HumanTanker_MultiFeederManifold</li>
+      </thingDefs>
+    </fixedIngredientFilter>
+    <appliedOnFixedBodyParts>
+      <li>Stomach</li>
+    </appliedOnFixedBodyParts>
+  </RecipeDef>
 </Defs>

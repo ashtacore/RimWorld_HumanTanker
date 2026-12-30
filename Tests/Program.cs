@@ -32,6 +32,7 @@ internal static class Program
         Run("TankJobGuardRules enforces mid-job FailOn safety across vat, fill, dispense, refuel, and pipe jobs", TestTankJobGuardRules);
         Run("FermentationRegistry seeds vanilla Wort->Beer, registers modded liquids, rejects solids, and scales yield/days", TestFermentationRegistry);
         Run("CaravanProjectionModel simulates tank-first packing, mass/speed projections, and Auto-Feed vs -15% nutrition", TestCaravanProjectionModel);
+        Run("DirectTankFeedRules enforces Multi-Feeder ports, drafted combat protection, and pressurized feed speed", TestDirectTankFeedRules);
 
         Console.WriteLine();
         Console.WriteLine($"HumanTanker.Tests: {_passed} passed, {_failed} failed.");
@@ -1070,5 +1071,42 @@ internal static class Program
             settings);
         AssertNear(9.5f, dualProj.TotalAllocatedLiters, 0.01f, "Dual Tank allocates both Chemfuel (5L) and Milk (4.5L)");
         AssertNear(0.475f, dualProj.ProjectedFillFractionByPawnId[303], 0.005f, "Dual Tank projects 47.5% combined fill");
+    }
+
+    private static void TestDirectTankFeedRules()
+    {
+        // Standard vs Multi-Feeder external port counts
+        AssertEqual(1, DirectTankFeedRules.ComputeMaxExternalFeeders(hasMultiFeeder: false, tankerUsingOwnTankOrWorking: false), "Standard idle tank allows 1 feeder");
+        AssertEqual(0, DirectTankFeedRules.ComputeMaxExternalFeeders(hasMultiFeeder: false, tankerUsingOwnTankOrWorking: true), "Standard working tank allows 0 external feeders");
+        AssertEqual(3, DirectTankFeedRules.ComputeMaxExternalFeeders(hasMultiFeeder: true, tankerUsingOwnTankOrWorking: false), "Multi-Feeder idle tank allows 3 simultaneous feeders");
+        AssertEqual(2, DirectTankFeedRules.ComputeMaxExternalFeeders(hasMultiFeeder: true, tankerUsingOwnTankOrWorking: true), "Multi-Feeder milking/working tank allows 2 simultaneous feeders");
+
+        // Port claim boundary checks
+        AssertEqual(true, DirectTankFeedRules.CanClaimFeederPort(true, false, currentExternalFeederCount: 2, alreadyClaimedByFeeder: false), "3rd feeder can claim port on idle Multi-Feeder");
+        AssertEqual(false, DirectTankFeedRules.CanClaimFeederPort(true, false, currentExternalFeederCount: 3, alreadyClaimedByFeeder: false), "4th feeder blocked on idle Multi-Feeder");
+        AssertEqual(true, DirectTankFeedRules.CanClaimFeederPort(true, true, currentExternalFeederCount: 1, alreadyClaimedByFeeder: false), "2nd feeder can claim port on working Multi-Feeder");
+        AssertEqual(false, DirectTankFeedRules.CanClaimFeederPort(true, true, currentExternalFeederCount: 2, alreadyClaimedByFeeder: false), "3rd feeder blocked while Multi-Feeder tanker is working");
+        AssertEqual(true, DirectTankFeedRules.CanClaimFeederPort(true, true, currentExternalFeederCount: 2, alreadyClaimedByFeeder: true), "Existing 2 feeders remain valid while Multi-Feeder tanker works");
+
+        // Drafted tanker combat protection
+        AssertEqual(true, DirectTankFeedRules.CanUseTankerForExternalDirectAccess(false, true, false, tankerDrafted: false, false, false, false, false, true), "Idle undrafted tanker usable");
+        AssertEqual(false, DirectTankFeedRules.CanUseTankerForExternalDirectAccess(false, true, false, tankerDrafted: true, false, false, false, false, true), "Drafted tanker strictly rejected to protect combat");
+        AssertEqual(false, DirectTankFeedRules.CanUseTankerForExternalDirectAccess(samePawn: true, true, false, false, false, false, false, false, true), "Self external access rejected");
+        AssertEqual(false, DirectTankFeedRules.CanUseTankerForExternalDirectAccess(false, true, false, false, false, false, false, tankerActivelyMoving: true, true), "Actively moving tanker rejected for pickup");
+
+        // Pressurized fast direct-feed duration
+        int fastMeal = DirectTankFeedRules.ComputeDirectFeedDurationTicks(200);
+        AssertEqual(true, fastMeal < 200 && fastMeal >= DirectTankFeedRules.MinDirectFeedTicks, "Pressurized direct feed is strictly faster than vanilla 200 ticks");
+        AssertEqual(80, fastMeal, "200 ticks / 2.5x = 80 ticks (~1.3s)");
+
+        // Stationary hold never interferes with drafted or emergency jobs
+        AssertEqual(true, DirectTankFeedRules.ShouldHoldTankerStationary(1, false, tankerDrafted: false, false, false, tankerInEmergencyJob: false), "Holds idle/working tanker stationary during active feed");
+        AssertEqual(false, DirectTankFeedRules.ShouldHoldTankerStationary(1, false, tankerDrafted: true, false, false, false), "Never holds drafted tanker");
+        AssertEqual(false, DirectTankFeedRules.ShouldHoldTankerStationary(1, false, false, false, false, tankerInEmergencyJob: true), "Never holds tanker in emergency job");
+
+        // Tanker directly feeding patient/prisoner
+        AssertEqual(true, DirectTankFeedRules.CanDirectFeedTargetFromTank(false, true, true, false, false, false, true, true), "Tanker can directly feed hungry patient");
+        AssertEqual(false, DirectTankFeedRules.CanDirectFeedTargetFromTank(false, true, true, false, targetDrafted: true, false, true, true), "Does not feed drafted pawn");
+        AssertEqual(false, DirectTankFeedRules.CanDirectFeedTargetFromTank(false, false, true, false, false, false, true, true), "Tankless pawn cannot direct-feed from tank");
     }
 }

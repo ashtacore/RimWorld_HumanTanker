@@ -68,6 +68,9 @@ public static class HoseVisualModel
             || string.Equals(jobDefName, "HumanTanker_DrawFromVat", StringComparison.Ordinal)
             || string.Equals(jobDefName, "HumanTanker_FillFromPipeNet", StringComparison.Ordinal)
             || string.Equals(jobDefName, "HumanTanker_PumpToPipeNet", StringComparison.Ordinal)
+            || string.Equals(jobDefName, "HumanTanker_FeedFromTanker", StringComparison.Ordinal)
+            || string.Equals(jobDefName, "HumanTanker_FeedOtherFromTank", StringComparison.Ordinal)
+            || string.Equals(jobDefName, "HumanTanker_RefuelFromVat", StringComparison.Ordinal)
             || string.Equals(jobDefName, "Milk", StringComparison.Ordinal)
             || string.Equals(jobDefName, "EqualMilking_Milk", StringComparison.Ordinal);
     }

@@ -176,21 +176,22 @@ public static class Patch_RefuelWorkGiverUtility_CanRefuel
             return;
         }
 
-        if (CanRefuelFromTank(pawn, t, forced))
+        if (CanRefuelFromTank(pawn, t, forced) || FindFuelVatForRefuel(pawn, t, forced) != null)
         {
             __result = true;
         }
     }
 
-    internal static bool CanRefuelFromTank(Pawn pawn, Thing t, bool forced)
+    internal static bool IsRefuelableReadyForActor(Pawn pawn, Thing t, bool forced, out CompRefuelable? comp)
     {
-        CompRefuelable? comp = t.TryGetComp<CompRefuelable>();
+        comp = t.TryGetComp<CompRefuelable>();
         if (comp == null || comp.IsFull || t.Fogged() || t.IsForbidden(pawn))
         {
             return false;
         }
 
-        if (t.Faction != pawn.Faction)
+        Faction expectedFaction = pawn.IsPrisonerOfColony ? Faction.OfPlayer : pawn.Faction;
+        if (t.Faction != expectedFaction)
         {
             return false;
         }
@@ -210,6 +211,16 @@ public static class Patch_RefuelWorkGiverUtility_CanRefuel
             return false;
         }
 
+        return pawn.CanReserveAndReach(t, PathEndMode.Touch, Danger.Some, ignoreOtherReservations: forced);
+    }
+
+    internal static bool CanRefuelFromTank(Pawn pawn, Thing t, bool forced)
+    {
+        if (!IsRefuelableReadyForActor(pawn, t, forced, out CompRefuelable? comp) || comp == null)
+        {
+            return false;
+        }
+
         Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
         if (tank == null)
         {
@@ -224,12 +235,97 @@ public static class Patch_RefuelWorkGiverUtility_CanRefuel
 
         int needed = comp.GetFuelCountToFullyRefuel();
         int stored = tank.CountStored(matchingFuel);
-        if (stored <= 0 || (comp.Props.atomicFueling && stored < needed))
+        return stored > 0 && (!comp.Props.atomicFueling || stored >= needed);
+    }
+
+    internal static Pawn? FindFuelVatForRefuel(Pawn pawn, Thing t, bool forced)
+    {
+        if (pawn.Map == null || !IsRefuelableReadyForActor(pawn, t, forced, out CompRefuelable? comp) || comp?.Props.fuelFilter == null)
         {
-            return false;
+            return null;
         }
 
-        return pawn.CanReserveAndReach(t, PathEndMode.Touch, Danger.Some, ignoreOtherReservations: forced);
+        int needed = comp.GetFuelCountToFullyRefuel();
+        if (needed <= 0)
+        {
+            return null;
+        }
+
+        Pawn? bestVat = null;
+        float bestDistSq = float.MaxValue;
+        IntVec3 origin = t.Position;
+
+        ScanVatListForFuel(pawn.Map.mapPawns.FreeColonistsSpawned, pawn, comp, needed, forced, origin, ref bestVat, ref bestDistSq);
+        ScanVatListForFuel(pawn.Map.mapPawns.SlavesOfColonySpawned, pawn, comp, needed, forced, origin, ref bestVat, ref bestDistSq);
+        ScanVatListForFuel(pawn.Map.mapPawns.PrisonersOfColonySpawned, pawn, comp, needed, forced, origin, ref bestVat, ref bestDistSq);
+
+        return bestVat;
+    }
+
+    private static void ScanVatListForFuel(
+        List<Pawn> candidates,
+        Pawn worker,
+        CompRefuelable comp,
+        int needed,
+        bool forced,
+        IntVec3 origin,
+        ref Pawn? bestVat,
+        ref float bestDistSq)
+    {
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            Pawn vat = candidates[i];
+            if (vat == null || vat == worker)
+            {
+                continue;
+            }
+
+            Hediff_HumanTank? tank = TankUtility.TryGetTank(vat);
+            if (!DirectTankFeedRules.CanUseTankerForExternalDirectAccess(
+                    samePawn: false,
+                    tankerSpawned: vat.Spawned,
+                    tankerDead: vat.Dead,
+                    tankerDrafted: vat.Drafted,
+                    tankerHostileToActor: vat.HostileTo(worker),
+                    tankerInAggroMentalState: vat.InAggroMentalState,
+                    tankerPrisonBreaking: PrisonBreakUtility.IsPrisonBreaking(vat),
+                    tankerActivelyMoving: vat.pather != null && vat.pather.MovingNow,
+                    hasTank: tank != null))
+            {
+                continue;
+            }
+
+            if ((!forced && vat.IsForbidden(worker)) || tank == null)
+            {
+                continue;
+            }
+
+            ThingDef? fuelDef = tank.FindFirstMatchingFuelDef(comp.Props.fuelFilter);
+            if (fuelDef == null)
+            {
+                continue;
+            }
+
+            int stored = tank.CountStored(fuelDef);
+            if (stored <= 0 || (comp.Props.atomicFueling && stored < needed))
+            {
+                continue;
+            }
+
+            float distSq = (vat.Position - origin).LengthHorizontalSquared;
+            if (distSq >= bestDistSq)
+            {
+                continue;
+            }
+
+            if (!worker.CanReserveAndReach(vat, PathEndMode.Touch, Danger.Some, ignoreOtherReservations: forced))
+            {
+                continue;
+            }
+
+            bestDistSq = distSq;
+            bestVat = vat;
+        }
     }
 }
 
@@ -244,12 +340,26 @@ public static class Patch_RefuelWorkGiverUtility_RefuelJob
             return true;
         }
 
-        if (!Patch_RefuelWorkGiverUtility_CanRefuel.CanRefuelFromTank(pawn, t, forced))
+        if (Patch_RefuelWorkGiverUtility_CanRefuel.CanRefuelFromTank(pawn, t, forced))
         {
-            return true;
+            __result = JobMaker.MakeJob(HumanTankerJobDefOf.HumanTanker_RefuelFromTank, t);
+            return false;
         }
 
-        __result = JobMaker.MakeJob(HumanTankerJobDefOf.HumanTanker_RefuelFromTank, t);
-        return false;
+        return true;
+    }
+
+    public static void Postfix(Pawn pawn, Thing t, bool forced, ref Job? __result, bool __runOriginal)
+    {
+        if (!__runOriginal || __result != null || pawn == null || t == null)
+        {
+            return;
+        }
+
+        Pawn? fuelVat = Patch_RefuelWorkGiverUtility_CanRefuel.FindFuelVatForRefuel(pawn, t, forced);
+        if (fuelVat != null)
+        {
+            __result = JobMaker.MakeJob(HumanTankerJobDefOf.HumanTanker_RefuelFromVat, t, fuelVat);
+        }
     }
 }
