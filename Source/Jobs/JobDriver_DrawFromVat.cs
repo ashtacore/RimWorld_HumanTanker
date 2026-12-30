@@ -22,14 +22,16 @@ public sealed class JobDriver_DrawFromVat : JobDriver
 
         Toil gotoVat = Toils_Goto.GotoThing(TargetIndex.A, PathEndMode.Touch)
             .FailOnDespawnedOrNull(TargetIndex.A)
-            .FailOn(() => TargetA.Thing is not Pawn vatPawn || vatPawn.Dead || TankUtility.TryGetTank(vatPawn) == null);
+            .FailOn(IsVatTargetInvalid)
+            .FailOn(IsDestinationInvalidBeforeDraw);
 
         Toil waitDraw = ToilMaker.MakeToil("WaitDrawFromLivingVat");
         waitDraw.defaultCompleteMode = ToilCompleteMode.Delay;
         waitDraw.defaultDuration = BulkHaulPlanner.MinTransferTicks;
         waitDraw.FailOnDespawnedOrNull(TargetIndex.A);
         waitDraw.FailOnCannotTouch(TargetIndex.A, PathEndMode.Touch);
-        waitDraw.FailOn(() => TargetA.Thing is not Pawn vatPawn || vatPawn.Dead || TankUtility.TryGetTank(vatPawn) == null);
+        waitDraw.FailOn(IsVatTargetInvalid);
+        waitDraw.FailOn(IsDestinationInvalidBeforeDraw);
         waitDraw.initAction = () =>
         {
             Pawn? vatPawn = TargetA.Thing as Pawn;
@@ -56,6 +58,12 @@ public sealed class JobDriver_DrawFromVat : JobDriver
         applyDraw.defaultCompleteMode = ToilCompleteMode.Instant;
         applyDraw.initAction = () =>
         {
+            if (IsVatTargetInvalid())
+            {
+                EndJobWith(JobCondition.Incompletable);
+                return;
+            }
+
             Pawn? vatPawn = TargetA.Thing as Pawn;
             Hediff_HumanTank? vatTank = TankUtility.TryGetTank(vatPawn);
             ThingDef? targetDef = job.thingDefToCarry;
@@ -109,6 +117,57 @@ public sealed class JobDriver_DrawFromVat : JobDriver
         yield return placeHauled;
     }
 
+    private bool IsVatTargetInvalid()
+    {
+        if (TargetA.Thing is not Pawn vatPawn)
+        {
+            return true;
+        }
+
+        if (!job.playerForced && vatPawn.IsForbidden(pawn))
+        {
+            return true;
+        }
+
+        return !TankJobGuardRules.IsVatTargetUsable(
+            isSpawned: vatPawn.Spawned,
+            isDead: vatPawn.Dead,
+            isDrafted: vatPawn.Drafted,
+            isHostileToActor: vatPawn.HostileTo(pawn),
+            isInAggroMentalState: vatPawn.InAggroMentalState,
+            isPrisonBreaking: PrisonBreakUtility.IsPrisonBreaking(vatPawn),
+            hasTank: TankUtility.TryGetTank(vatPawn) != null);
+    }
+
+    private bool IsDestinationInvalidBeforeDraw()
+    {
+        Map? map = pawn.Map;
+        if (map == null || !TargetB.Cell.IsValid)
+        {
+            return true;
+        }
+
+        if (TargetB.Cell.IsForbidden(pawn) || TargetB.Cell.ContainsStaticFire(map))
+        {
+            return true;
+        }
+
+        ThingDef? targetDef = job.thingDefToCarry;
+        if (targetDef == null)
+        {
+            return true;
+        }
+
+        StoragePriority destPriority = GetDestinationPriority();
+        if (destPriority == StoragePriority.Unstored || TargetB.Cell.GetItemStackSpaceLeftFor(map, targetDef) <= 0)
+        {
+            return true;
+        }
+
+        Hediff_HumanTank? vatTank = TankUtility.TryGetTank(TargetA.Thing as Pawn);
+        return vatTank == null || vatTank.CountExtractableForPriority(targetDef, destPriority) <= 0;
+    }
+
     private StoragePriority GetDestinationPriority()
     {
         Map? map = pawn.Map;
@@ -118,6 +177,22 @@ public sealed class JobDriver_DrawFromVat : JobDriver
         }
 
         SlotGroup? group = TargetB.Cell.GetSlotGroup(map);
-        return group != null ? group.Settings.Priority : StoragePriority.Unstored;
+        if (group == null || group.parent == null || !group.parent.HaulDestinationEnabled)
+        {
+            return StoragePriority.Unstored;
+        }
+
+        Faction expectedFaction = pawn.IsPrisonerOfColony ? Faction.OfPlayer : pawn.Faction;
+        if (group.parent is Thing parentThing && parentThing.Faction != expectedFaction)
+        {
+            return StoragePriority.Unstored;
+        }
+
+        if (job.thingDefToCarry != null && !group.Settings.AllowedToAccept(job.thingDefToCarry))
+        {
+            return StoragePriority.Unstored;
+        }
+
+        return group.Settings.Priority;
     }
 }

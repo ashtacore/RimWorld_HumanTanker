@@ -76,7 +76,19 @@ public sealed class WorkGiver_DrawFromVat : WorkGiver_Scanner
             return null;
         }
 
-        if (vatPawn.HostileTo(pawn) || (!forced && vatPawn.IsForbidden(pawn)))
+        if (!TankJobGuardRules.IsVatTargetUsable(
+                isSpawned: vatPawn.Spawned,
+                isDead: vatPawn.Dead,
+                isDrafted: vatPawn.Drafted,
+                isHostileToActor: vatPawn.HostileTo(pawn),
+                isInAggroMentalState: vatPawn.InAggroMentalState,
+                isPrisonBreaking: PrisonBreakUtility.IsPrisonBreaking(vatPawn),
+                hasTank: true))
+        {
+            return null;
+        }
+
+        if (!forced && vatPawn.IsForbidden(pawn))
         {
             return null;
         }
@@ -139,12 +151,13 @@ public sealed class WorkGiver_DrawFromVat : WorkGiver_Scanner
             ? chamberSettings.Priority
             : StoragePriority.Unstored;
 
+        Faction expectedFaction = pawn.IsPrisonerOfColony ? Faction.OfPlayer : pawn.Faction;
         if (!StoreUtility.TryFindBestBetterStoreCellFor(
                 sample,
                 pawn,
                 pawn.Map,
                 sourcePriority,
-                pawn.Faction,
+                expectedFaction,
                 out IntVec3 destCell,
                 needAccurateResult: true))
         {

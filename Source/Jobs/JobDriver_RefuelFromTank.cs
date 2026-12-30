@@ -22,16 +22,14 @@ public sealed class JobDriver_RefuelFromTank : JobDriver
     {
         this.FailOnDespawnedNullOrForbidden(TargetIndex.A);
         this.FailOn(() => TankUtility.TryGetTank(pawn) == null);
-        this.FailOn(() =>
-        {
-            CompRefuelable? comp = TargetA.Thing?.TryGetComp<CompRefuelable>();
-            return comp == null || comp.IsFull;
-        });
 
-        yield return Toils_Goto.GotoThing(TargetIndex.A, PathEndMode.Touch);
+        Toil gotoTarget = Toils_Goto.GotoThing(TargetIndex.A, PathEndMode.Touch)
+            .FailOn(IsRefuelTargetInvalid);
 
         Toil waitRefuel = ToilMaker.MakeToil("WaitRefuelFromTank");
         waitRefuel.defaultCompleteMode = ToilCompleteMode.Delay;
+        waitRefuel.FailOnCannotTouch(TargetIndex.A, PathEndMode.Touch);
+        waitRefuel.FailOn(IsRefuelTargetInvalid);
         int duration = BulkHaulPlanner.ComputeRefuelDurationTicks(
             VanillaRefuelTicks,
             HumanTankerMod.Settings.RefuelSpeedMultiplier);
@@ -46,6 +44,12 @@ public sealed class JobDriver_RefuelFromTank : JobDriver
         applyRefuel.defaultCompleteMode = ToilCompleteMode.Instant;
         applyRefuel.initAction = () =>
         {
+            if (IsRefuelTargetInvalid())
+            {
+                EndJobWith(JobCondition.Incompletable);
+                return;
+            }
+
             Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
             CompRefuelable? comp = TargetA.Thing?.TryGetComp<CompRefuelable>();
             if (tank == null || comp == null || comp.IsFull)
@@ -92,7 +96,45 @@ public sealed class JobDriver_RefuelFromTank : JobDriver
             }
         };
 
+        yield return gotoTarget;
         yield return waitRefuel;
         yield return applyRefuel;
+    }
+
+    private bool IsRefuelTargetInvalid()
+    {
+        Thing? target = TargetA.Thing;
+        Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
+        CompRefuelable? comp = target?.TryGetComp<CompRefuelable>();
+        if (target == null || tank == null || comp == null)
+        {
+            return true;
+        }
+
+        int needed = comp.GetFuelCountToFullyRefuel();
+        ThingDef? matchingFuel = comp.Props.fuelFilter != null
+            ? tank.FindFirstMatchingFuelDef(comp.Props.fuelFilter)
+            : null;
+        int available = matchingFuel != null ? tank.CountStored(matchingFuel) : 0;
+        bool forbidden = target.IsForbidden(pawn) || (pawn.IsPrisonerOfColony && target.IsForbidden(Faction.OfPlayer));
+        Faction expectedFaction = pawn.IsPrisonerOfColony ? Faction.OfPlayer : pawn.Faction;
+        bool hostile = pawn.IsPrisonerOfColony ? target.HostileTo(Faction.OfPlayer) : target.HostileTo(pawn);
+        bool autoRefuelAllowed = job.playerForced || (comp.allowAutoRefuel && comp.ShouldAutoRefuelNowIgnoringFuelPct);
+        bool allowedWhenNotEmpty = comp.Props.allowRefuelIfNotEmpty || comp.FuelPercentOfMax <= 0f;
+
+        return !TankJobGuardRules.IsRefuelTargetValidMidJob(
+            existsAndSpawned: target.Spawned,
+            isDestroyed: target.Destroyed,
+            isForbiddenForActor: forbidden,
+            isBurning: target.IsBurning(),
+            isHostileToActor: hostile,
+            matchesExpectedFaction: target.Faction == expectedFaction,
+            isFull: comp.IsFull,
+            autoRefuelAllowed: autoRefuelAllowed,
+            allowedWhenNotEmpty: allowedWhenNotEmpty,
+            hasMatchingFuel: matchingFuel != null,
+            isAtomicFueling: comp.Props.atomicFueling,
+            availableTankFuel: available,
+            fuelNeeded: needed);
     }
 }

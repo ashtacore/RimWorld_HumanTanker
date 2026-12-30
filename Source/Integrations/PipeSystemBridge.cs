@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using HumanTanker.Core;
@@ -55,18 +56,20 @@ public static class PipeSystemBridge
     private static Type? _compResourceType;
     private static Type? _compResourceStorageType;
     private static Type? _compConvertToThingType;
-    private static PropertyInfo? _compPipeNetProp;
-    private static PropertyInfo? _compPropsProp;
-    private static FieldInfo? _propsPipeNetField;
+    private static Func<object, object?>? _getCompPipeNet;
+    private static Func<object, object?>? _getCompProps;
+    private static Func<object, Def?>? _getPropsPipeNet;
     private static FieldInfo? _netStoragesField;
     private static MethodInfo? _netDistributeMethod;
     private static MethodInfo? _netDrawMethod;
 
     // CompResourceStorage live-transfer guards matching VEF's DrawAmongStorage / DistributeAmongStorage IL
-    private static PropertyInfo? _storageAmountStoredProp;
-    private static PropertyInfo? _storageAmountCanAcceptProp;
-    private static FieldInfo? _storageMarkedForTransferField;
-    private static PropertyInfo? _storageStunnedByEmpProp;
+    // Compiled once at startup via Expression trees to avoid per-call reflection boxing in hot loops.
+    private static Func<object, IList?>? _getNetStorages;
+    private static Func<object, float>? _getStorageAmountStored;
+    private static Func<object, float>? _getStorageAmountCanAccept;
+    private static Func<object, bool>? _getStorageMarkedForTransfer;
+    private static Func<object, bool>? _getStorageStunnedByEmp;
 
     private static readonly Dictionary<string, (string LiquidDefName, bool IsRefrigerated)> RegisteredNets = new(StringComparer.Ordinal)
     {
@@ -147,7 +150,7 @@ public static class PipeSystemBridge
 
             if (sourceNetKey != 0 && _compResourceType != null && _compResourceType.IsInstanceOfType(comp))
             {
-                object? rawNet = _compPipeNetProp?.GetValue(comp);
+                object? rawNet = _getCompPipeNet?.Invoke(comp);
                 if (rawNet != null && RuntimeHelpers.GetHashCode(rawNet) == sourceNetKey)
                 {
                     return true;
@@ -166,26 +169,47 @@ public static class PipeSystemBridge
     public static bool TryGetPipeNetForLiquid(Thing? building, ThingDef? preferredLiquidDef, out PipeNetHandle handle)
     {
         handle = default;
-        List<PipeNetHandle> nets = new(2);
-        if (!TryGetPipeNets(building, nets))
+        EnsureInitialized();
+        if (!_available || building is not ThingWithComps twc || twc.AllComps == null)
         {
             return false;
         }
 
-        List<string> defNames = new(nets.Count);
-        for (int i = 0; i < nets.Count; i++)
+        bool buildingHasEndpoint = false;
+        for (int i = 0; i < twc.AllComps.Count; i++)
         {
-            defNames.Add(nets[i].LiquidDef.defName);
+            ThingComp comp = twc.AllComps[i];
+            if (comp != null && IsEndpointComp(comp))
+            {
+                buildingHasEndpoint = true;
+                break;
+            }
         }
 
-        int idx = EqualMilkingRules.SelectMatchingNetIndex(preferredLiquidDef?.defName, defNames);
-        if (idx < 0 || idx >= nets.Count)
+        for (int i = 0; i < twc.AllComps.Count; i++)
         {
-            return false;
+            ThingComp comp = twc.AllComps[i];
+            if (comp == null || !_compResourceType!.IsInstanceOfType(comp))
+            {
+                continue;
+            }
+
+            if (!EqualMilkingRules.ShouldIncludePipeComp(buildingHasEndpoint, IsEndpointComp(comp)))
+            {
+                continue;
+            }
+
+            if (TryBuildHandleFromComp(comp, out PipeNetHandle candidate))
+            {
+                if (preferredLiquidDef == null || candidate.LiquidDef == preferredLiquidDef)
+                {
+                    handle = candidate;
+                    return true;
+                }
+            }
         }
 
-        handle = nets[idx];
-        return true;
+        return false;
     }
 
     public static bool TryGetPipeNets(Thing? building, List<PipeNetHandle> results)
@@ -241,12 +265,13 @@ public static class PipeSystemBridge
     /// </summary>
     internal static float GetDrawableStored(object? rawPipeNet)
     {
-        if (!_available || rawPipeNet == null || _netStoragesField == null || _storageAmountStoredProp == null)
+        if (!_available || rawPipeNet == null || _getNetStorages == null || _getStorageAmountStored == null)
         {
             return 0f;
         }
 
-        if (_netStoragesField.GetValue(rawPipeNet) is not IList storages || storages.Count == 0)
+        IList? storages = _getNetStorages(rawPipeNet);
+        if (storages == null || storages.Count == 0)
         {
             return 0f;
         }
@@ -260,12 +285,13 @@ public static class PipeSystemBridge
                 continue;
             }
 
-            if (_storageStunnedByEmpProp?.GetValue(storage) is true)
+            if (_getStorageStunnedByEmp != null && _getStorageStunnedByEmp(storage))
             {
                 continue;
             }
 
-            if (_storageAmountStoredProp.GetValue(storage) is float amt && float.IsFinite(amt) && amt > 0f)
+            float amt = _getStorageAmountStored(storage);
+            if (float.IsFinite(amt) && amt > 0f)
             {
                 total += amt;
             }
@@ -279,12 +305,13 @@ public static class PipeSystemBridge
     /// </summary>
     internal static float GetAcceptableCapacity(object? rawPipeNet)
     {
-        if (!_available || rawPipeNet == null || _netStoragesField == null || _storageAmountCanAcceptProp == null)
+        if (!_available || rawPipeNet == null || _getNetStorages == null || _getStorageAmountCanAccept == null)
         {
             return 0f;
         }
 
-        if (_netStoragesField.GetValue(rawPipeNet) is not IList storages || storages.Count == 0)
+        IList? storages = _getNetStorages(rawPipeNet);
+        if (storages == null || storages.Count == 0)
         {
             return 0f;
         }
@@ -298,12 +325,13 @@ public static class PipeSystemBridge
                 continue;
             }
 
-            if (_storageMarkedForTransferField?.GetValue(storage) is true)
+            if (_getStorageMarkedForTransfer != null && _getStorageMarkedForTransfer(storage))
             {
                 continue;
             }
 
-            if (_storageAmountCanAcceptProp.GetValue(storage) is float cap && float.IsFinite(cap) && cap > 0f)
+            float cap = _getStorageAmountCanAccept(storage);
+            if (float.IsFinite(cap) && cap > 0f)
             {
                 total += cap;
             }
@@ -422,14 +450,18 @@ public static class PipeSystemBridge
                 continue;
             }
 
-            if (_storageMarkedForTransferField?.GetValue(storage) is true)
+            if (_getStorageMarkedForTransfer != null && _getStorageMarkedForTransfer(storage))
             {
                 continue;
             }
 
-            if (_storageAmountStoredProp?.GetValue(storage) is float stored && (!float.IsFinite(stored) || stored <= 0f))
+            if (_getStorageAmountStored != null)
             {
-                continue;
+                float stored = _getStorageAmountStored(storage);
+                if (!float.IsFinite(stored) || stored <= 0f)
+                {
+                    continue;
+                }
             }
 
             CompIngredients? storageIngredients = storageComp.parent.TryGetComp<CompIngredients>();
@@ -452,19 +484,19 @@ public static class PipeSystemBridge
     private static bool TryBuildHandleFromComp(ThingComp comp, out PipeNetHandle handle)
     {
         handle = default;
-        object? props = _compPropsProp?.GetValue(comp);
+        object? props = _getCompProps?.Invoke(comp);
         if (props == null)
         {
             return false;
         }
 
-        Def? pipeNetDef = _propsPipeNetField?.GetValue(props) as Def;
+        Def? pipeNetDef = _getPropsPipeNet?.Invoke(props);
         if (pipeNetDef == null || !RegisteredNets.TryGetValue(pipeNetDef.defName, out (string LiquidDefName, bool IsRefrigerated) mapping))
         {
             return false;
         }
 
-        object? rawNet = _compPipeNetProp?.GetValue(comp);
+        object? rawNet = _getCompPipeNet?.Invoke(comp);
         if (rawNet == null)
         {
             return false;
@@ -502,15 +534,25 @@ public static class PipeSystemBridge
                 return;
             }
 
-            _compPipeNetProp = _compResourceType.GetProperty("PipeNet", InstanceAll);
-            _compPropsProp = _compResourceType.GetProperty("Props", InstanceAll);
-            _propsPipeNetField = compPropsType.GetField("pipeNet", InstanceAll);
+            PropertyInfo? compPipeNetProp = _compResourceType.GetProperty("PipeNet", InstanceAll);
+            PropertyInfo? compPropsProp = _compResourceType.GetProperty("Props", InstanceAll);
+            FieldInfo? propsPipeNetField = compPropsType.GetField("pipeNet", InstanceAll);
             _netStoragesField = pipeNetType.GetField("storages", InstanceAll);
 
-            _storageAmountStoredProp = _compResourceStorageType.GetProperty("AmountStored", InstanceAll);
-            _storageAmountCanAcceptProp = _compResourceStorageType.GetProperty("AmountCanAccept", InstanceAll);
-            _storageMarkedForTransferField = _compResourceStorageType.GetField("markedForTransfer", InstanceAll);
-            _storageStunnedByEmpProp = _compResourceStorageType.GetProperty("StunnedByEMP", InstanceAll);
+            _getCompPipeNet = compPipeNetProp != null ? CompilePropertyGetter<object?>(_compResourceType, compPipeNetProp) : null;
+            _getCompProps = compPropsProp != null ? CompilePropertyGetter<object?>(_compResourceType, compPropsProp) : null;
+            _getPropsPipeNet = propsPipeNetField != null ? CompileFieldGetter<Def?>(compPropsType, propsPipeNetField) : null;
+
+            PropertyInfo? storageAmountStoredProp = _compResourceStorageType.GetProperty("AmountStored", InstanceAll);
+            PropertyInfo? storageAmountCanAcceptProp = _compResourceStorageType.GetProperty("AmountCanAccept", InstanceAll);
+            FieldInfo? storageMarkedForTransferField = _compResourceStorageType.GetField("markedForTransfer", InstanceAll);
+            PropertyInfo? storageStunnedByEmpProp = _compResourceStorageType.GetProperty("StunnedByEMP", InstanceAll);
+
+            _getNetStorages = _netStoragesField != null ? CompileFieldGetter<IList?>(pipeNetType, _netStoragesField) : null;
+            _getStorageAmountStored = storageAmountStoredProp != null ? CompilePropertyGetter<float>(_compResourceStorageType, storageAmountStoredProp) : null;
+            _getStorageAmountCanAccept = storageAmountCanAcceptProp != null ? CompilePropertyGetter<float>(_compResourceStorageType, storageAmountCanAcceptProp) : null;
+            _getStorageMarkedForTransfer = storageMarkedForTransferField != null ? CompileFieldGetter<bool>(_compResourceStorageType, storageMarkedForTransferField) : null;
+            _getStorageStunnedByEmp = storageStunnedByEmpProp != null ? CompilePropertyGetter<bool>(_compResourceStorageType, storageStunnedByEmpProp) : null;
 
             Type listStorageType = typeof(List<>).MakeGenericType(_compResourceStorageType);
             Type floatByRef = typeof(float).MakeByRefType();
@@ -529,12 +571,13 @@ public static class PipeSystemBridge
                 [typeof(float), floatByRef, listStorageType, typeof(bool)],
                 null);
 
-            _available = _compPipeNetProp != null
-                && _compPropsProp != null
-                && _propsPipeNetField != null
+            _available = _getCompPipeNet != null
+                && _getCompProps != null
+                && _getPropsPipeNet != null
                 && _netStoragesField != null
-                && _storageAmountStoredProp != null
-                && _storageAmountCanAcceptProp != null
+                && _getNetStorages != null
+                && _getStorageAmountStored != null
+                && _getStorageAmountCanAccept != null
                 && _netDistributeMethod != null
                 && _netDrawMethod != null;
 
@@ -552,5 +595,29 @@ public static class PipeSystemBridge
             _available = false;
             HumanTankerLog.Warning($"Failed to bind VEF PipeSystem soft integration; disabling safely. Details: {ex.Message}");
         }
+    }
+
+    private static Func<object, TResult>? CompilePropertyGetter<TResult>(Type declaringType, PropertyInfo prop)
+    {
+        MethodInfo? getter = prop.GetGetMethod(nonPublic: true);
+        if (getter == null)
+        {
+            return null;
+        }
+
+        ParameterExpression param = Expression.Parameter(typeof(object), "obj");
+        UnaryExpression cast = Expression.Convert(param, declaringType);
+        MethodCallExpression call = Expression.Call(cast, getter);
+        Expression body = call.Type == typeof(TResult) ? call : Expression.Convert(call, typeof(TResult));
+        return Expression.Lambda<Func<object, TResult>>(body, param).Compile();
+    }
+
+    private static Func<object, TResult>? CompileFieldGetter<TResult>(Type declaringType, FieldInfo field)
+    {
+        ParameterExpression param = Expression.Parameter(typeof(object), "obj");
+        UnaryExpression cast = Expression.Convert(param, declaringType);
+        MemberExpression access = Expression.Field(cast, field);
+        Expression body = access.Type == typeof(TResult) ? access : Expression.Convert(access, typeof(TResult));
+        return Expression.Lambda<Func<object, TResult>>(body, param).Compile();
     }
 }
