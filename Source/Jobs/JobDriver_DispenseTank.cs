@@ -56,6 +56,12 @@ public sealed class JobDriver_DispenseTank : JobDriver
         applyDispense.defaultCompleteMode = ToilCompleteMode.Instant;
         applyDispense.initAction = () =>
         {
+            if (IsDispenseDestinationInvalid())
+            {
+                EndJobWith(JobCondition.Incompletable);
+                return;
+            }
+
             Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
             Map? map = pawn.Map;
             if (tank == null || map == null)
@@ -116,19 +122,29 @@ public sealed class JobDriver_DispenseTank : JobDriver
 
         bool forbidden = TargetA.Cell.IsForbidden(pawn);
         StoragePriority destPriority = GetCellPriority(map, TargetA.Cell, targetDef);
-        int available = ComputeDispenseCount(tank, targetDef, map, TargetA.Cell, job.count);
+        int available = ComputeDispenseCount(tank, targetDef, map, TargetA.Cell, job.count, destPriority);
 
         return !TankJobGuardRules.IsDispenseDestinationValidMidJob(
             cellIsValid: TargetA.Cell.IsValid,
             isForbiddenForActor: forbidden,
             hasStaticFire: TargetA.Cell.ContainsStaticFire(map),
-            destinationAcceptsFluid: destPriority != StoragePriority.Unstored,
+            destinationAcceptsFluid: destPriority != StoragePriority.Unstored && !HasStorageBlockerAt(TargetA.Cell, map),
             dispenseUnitsAvailable: available);
     }
 
     private int ComputeDispenseCount(Hediff_HumanTank tank, ThingDef def, Map map, IntVec3 cell, int jobCount)
     {
-        StoragePriority destPriority = GetCellPriority(map, cell, def);
+        return ComputeDispenseCount(tank, def, map, cell, jobCount, GetCellPriority(map, cell, def));
+    }
+
+    private static int ComputeDispenseCount(
+        Hediff_HumanTank tank,
+        ThingDef def,
+        Map map,
+        IntVec3 cell,
+        int jobCount,
+        StoragePriority destPriority)
+    {
         if (destPriority == StoragePriority.Unstored)
         {
             return 0;
@@ -164,6 +180,38 @@ public sealed class JobDriver_DispenseTank : JobDriver
             return StoragePriority.Unstored;
         }
 
+        if (def.HasComp(typeof(CompRottable)) && !group.Settings.filter.Allows(SpecialThingFilterDefOf.AllowFresh))
+        {
+            return StoragePriority.Unstored;
+        }
+
         return group.Settings.Priority;
+    }
+
+    private static bool HasStorageBlockerAt(IntVec3 cell, Map map)
+    {
+        List<Thing> things = map.thingGrid.ThingsListAt(cell);
+        for (int i = 0; i < things.Count; i++)
+        {
+            Thing existing = things[i];
+            if (existing.def.EverStorable(false))
+            {
+                continue;
+            }
+
+            if (existing.def.entityDefToBuild != null
+                && existing.def.entityDefToBuild.passability != Traversability.Standable)
+            {
+                return true;
+            }
+
+            if (existing.def.surfaceType == SurfaceType.None
+                && existing.def.passability != Traversability.Standable)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

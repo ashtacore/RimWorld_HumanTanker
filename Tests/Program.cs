@@ -777,13 +777,12 @@ internal static class Program
 
     private static void TestTankJobGuardRules()
     {
-        // Living Vat target safety (including drafted combat guard & docile vs breaking prisoner)
-        AssertEqual(true, TankJobGuardRules.IsVatTargetUsable(true, false, false, false, false, false, false, true), "Idle colonist vat usable");
-        AssertEqual(false, TankJobGuardRules.IsVatTargetUsable(true, false, isDrafted: true, false, false, false, false, true), "Drafted tanker vat rejected");
-        AssertEqual(false, TankJobGuardRules.IsVatTargetUsable(true, false, false, isHostileToActor: true, isPrisonerOfColony: false, false, false, true), "Hostile non-prisoner vat rejected");
-        AssertEqual(true, TankJobGuardRules.IsVatTargetUsable(true, false, false, isHostileToActor: true, isPrisonerOfColony: true, false, false, true), "Docile prisoner-of-colony vat usable");
-        AssertEqual(false, TankJobGuardRules.IsVatTargetUsable(true, false, false, false, isPrisonerOfColony: true, false, isPrisonBreaking: true, true), "Prison-breaking vat rejected");
-        AssertEqual(false, TankJobGuardRules.IsVatTargetUsable(true, false, false, false, false, isInAggroMentalState: true, false, true), "Berserk vat rejected");
+        // Living Vat target safety (including drafted combat guard & unconditional hostility rejection)
+        AssertEqual(true, TankJobGuardRules.IsVatTargetUsable(true, false, false, false, false, false, true), "Idle colonist/docile prisoner vat usable");
+        AssertEqual(false, TankJobGuardRules.IsVatTargetUsable(true, false, isDrafted: true, false, false, false, true), "Drafted tanker vat rejected");
+        AssertEqual(false, TankJobGuardRules.IsVatTargetUsable(true, false, false, isHostileToActor: true, false, false, true), "Any hostile vat (including hostile prisoner) rejected");
+        AssertEqual(false, TankJobGuardRules.IsVatTargetUsable(true, false, false, false, false, isPrisonBreaking: true, true), "Prison-breaking vat rejected");
+        AssertEqual(false, TankJobGuardRules.IsVatTargetUsable(true, false, false, false, isInAggroMentalState: true, false, true), "Berserk vat rejected");
 
         // Fill target mid-job guard
         AssertEqual(true, TankJobGuardRules.IsFillTargetValidMidJob(true, false, false, false, 1), "Valid fill stack passes");
@@ -798,11 +797,14 @@ internal static class Program
         AssertEqual(false, TankJobGuardRules.IsDispenseDestinationValidMidJob(true, false, false, destinationAcceptsFluid: false, 5), "Filter-changed cell fails");
         AssertEqual(false, TankJobGuardRules.IsDispenseDestinationValidMidJob(true, false, false, true, dispenseUnitsAvailable: 0), "Zero extractable/space fails");
 
-        // Refuel target mid-job guard
-        AssertEqual(true, TankJobGuardRules.IsRefuelTargetValidMidJob(true, false, false, false, false, false, true, isAtomicFueling: true, availableTankFuel: 10, fuelNeeded: 10), "Atomic refuel with enough fuel passes");
-        AssertEqual(false, TankJobGuardRules.IsRefuelTargetValidMidJob(true, false, false, false, false, false, true, isAtomicFueling: true, availableTankFuel: 9, fuelNeeded: 10), "Atomic refuel with insufficient fuel fails");
-        AssertEqual(false, TankJobGuardRules.IsRefuelTargetValidMidJob(true, false, false, isBurning: true, false, false, true, false, 10, 5), "Burning generator fails");
-        AssertEqual(false, TankJobGuardRules.IsRefuelTargetValidMidJob(true, false, false, false, isHostileToActor: true, false, true, false, 10, 5), "Hostile building fails");
+        // Refuel target mid-job guard (matching vanilla JobDriver_Refuel + faction/hostility checks)
+        AssertEqual(true, TankJobGuardRules.IsRefuelTargetValidMidJob(true, false, false, false, false, true, false, true, true, true, isAtomicFueling: true, availableTankFuel: 10, fuelNeeded: 10), "Atomic refuel with enough fuel passes");
+        AssertEqual(false, TankJobGuardRules.IsRefuelTargetValidMidJob(true, false, false, false, false, true, false, true, true, true, isAtomicFueling: true, availableTankFuel: 9, fuelNeeded: 10), "Atomic refuel with insufficient fuel fails");
+        AssertEqual(false, TankJobGuardRules.IsRefuelTargetValidMidJob(true, false, false, isBurning: true, false, true, false, true, true, true, false, 10, 5), "Burning generator fails");
+        AssertEqual(false, TankJobGuardRules.IsRefuelTargetValidMidJob(true, false, false, false, isHostileToActor: true, true, false, true, true, true, false, 10, 5), "Hostile building fails");
+        AssertEqual(false, TankJobGuardRules.IsRefuelTargetValidMidJob(true, false, false, false, false, matchesExpectedFaction: false, false, true, true, true, false, 10, 5), "Foreign-faction building fails");
+        AssertEqual(false, TankJobGuardRules.IsRefuelTargetValidMidJob(true, false, false, false, false, true, false, autoRefuelAllowed: false, true, true, false, 10, 5), "Disabled auto-refuel or flick/deconstruct target fails");
+        AssertEqual(false, TankJobGuardRules.IsRefuelTargetValidMidJob(true, false, false, false, false, true, false, true, allowedWhenNotEmpty: false, true, false, 10, 5), "Refuel disallowed when not empty fails");
 
         // Pipe building mid-job guard
         AssertEqual(true, TankJobGuardRules.IsPipeBuildingValidForActor(true, false, false, false, true, true), "Operational faction pipe building passes");

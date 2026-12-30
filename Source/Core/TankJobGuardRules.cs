@@ -11,7 +11,6 @@ public static class TankJobGuardRules
         bool isDead,
         bool isDrafted,
         bool isHostileToActor,
-        bool isPrisonerOfColony,
         bool isInAggroMentalState,
         bool isPrisonBreaking,
         bool hasTank)
@@ -21,12 +20,7 @@ public static class TankJobGuardRules
             return false;
         }
 
-        if (isInAggroMentalState || isPrisonBreaking)
-        {
-            return false;
-        }
-
-        if (isHostileToActor && !isPrisonerOfColony)
+        if (isHostileToActor || isInAggroMentalState || isPrisonBreaking)
         {
             return false;
         }
@@ -68,13 +62,24 @@ public static class TankJobGuardRules
         bool isForbiddenForActor,
         bool isBurning,
         bool isHostileToActor,
+        bool matchesExpectedFaction,
         bool isFull,
+        bool autoRefuelAllowed,
+        bool allowedWhenNotEmpty,
         bool hasMatchingFuel,
         bool isAtomicFueling,
         int availableTankFuel,
         int fuelNeeded)
     {
-        if (!existsAndSpawned || isDestroyed || isForbiddenForActor || isBurning || isHostileToActor || isFull)
+        if (!existsAndSpawned
+            || isDestroyed
+            || isForbiddenForActor
+            || isBurning
+            || isHostileToActor
+            || !matchesExpectedFaction
+            || isFull
+            || !autoRefuelAllowed
+            || !allowedWhenNotEmpty)
         {
             return false;
         }

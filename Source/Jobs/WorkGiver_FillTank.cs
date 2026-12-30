@@ -23,7 +23,7 @@ public sealed class WorkGiver_FillTank : WorkGiver_Scanner
     public override bool HasJobOnThing(Pawn pawn, Thing t, bool forced = false)
     {
         Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
-        if (tank == null || t == null || t.Destroyed || !t.Spawned || t.IsBurning() || t.IsForbidden(pawn))
+        if (tank == null || t == null || t.Destroyed || !t.Spawned || t.IsBurning() || IsThingForbiddenForActor(pawn, t))
         {
             return false;
         }
@@ -70,7 +70,7 @@ public sealed class WorkGiver_FillTank : WorkGiver_Scanner
             for (int i = 0; i < sameDefThings.Count; i++)
             {
                 Thing other = sameDefThings[i];
-                if (other == t || other.Destroyed || !other.Spawned || other.IsBurning() || other.IsForbidden(pawn))
+                if (other == t || other.Destroyed || !other.Spawned || other.IsBurning() || IsThingForbiddenForActor(pawn, other))
                 {
                     continue;
                 }
@@ -118,12 +118,13 @@ public sealed class WorkGiver_FillTank : WorkGiver_Scanner
         }
 
         // Smart bulk hauling: also allow filling when a higher-priority stockpile cell exists elsewhere on the map
+        Faction expectedFaction = pawn.IsPrisonerOfColony ? Faction.OfPlayer : pawn.Faction;
         if (StoreUtility.TryFindBestBetterStoreCellFor(
                 stack,
                 pawn,
                 pawn.Map,
                 currentPriority,
-                pawn.Faction,
+                expectedFaction,
                 out IntVec3 betterCell,
                 needAccurateResult: false) && betterCell.IsValid)
         {
@@ -131,5 +132,10 @@ public sealed class WorkGiver_FillTank : WorkGiver_Scanner
         }
 
         return false;
+    }
+
+    private static bool IsThingForbiddenForActor(Pawn pawn, Thing thing)
+    {
+        return thing.IsForbidden(pawn) || (pawn.IsPrisonerOfColony && thing.IsForbidden(Faction.OfPlayer));
     }
 }

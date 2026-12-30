@@ -44,6 +44,12 @@ public sealed class JobDriver_RefuelFromTank : JobDriver
         applyRefuel.defaultCompleteMode = ToilCompleteMode.Instant;
         applyRefuel.initAction = () =>
         {
+            if (IsRefuelTargetInvalid())
+            {
+                EndJobWith(JobCondition.Incompletable);
+                return;
+            }
+
             Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
             CompRefuelable? comp = TargetA.Thing?.TryGetComp<CompRefuelable>();
             if (tank == null || comp == null || comp.IsFull)
@@ -111,7 +117,10 @@ public sealed class JobDriver_RefuelFromTank : JobDriver
             : null;
         int available = matchingFuel != null ? tank.CountStored(matchingFuel) : 0;
         bool forbidden = target.IsForbidden(pawn) || (pawn.IsPrisonerOfColony && target.IsForbidden(Faction.OfPlayer));
-        bool hostile = !pawn.IsPrisonerOfColony && target.HostileTo(pawn);
+        Faction expectedFaction = pawn.IsPrisonerOfColony ? Faction.OfPlayer : pawn.Faction;
+        bool hostile = pawn.IsPrisonerOfColony ? target.HostileTo(Faction.OfPlayer) : target.HostileTo(pawn);
+        bool autoRefuelAllowed = job.playerForced || (comp.allowAutoRefuel && comp.ShouldAutoRefuelNowIgnoringFuelPct);
+        bool allowedWhenNotEmpty = comp.Props.allowRefuelIfNotEmpty || comp.FuelPercentOfMax <= 0f;
 
         return !TankJobGuardRules.IsRefuelTargetValidMidJob(
             existsAndSpawned: target.Spawned,
@@ -119,7 +128,10 @@ public sealed class JobDriver_RefuelFromTank : JobDriver
             isForbiddenForActor: forbidden,
             isBurning: target.IsBurning(),
             isHostileToActor: hostile,
+            matchesExpectedFaction: target.Faction == expectedFaction,
             isFull: comp.IsFull,
+            autoRefuelAllowed: autoRefuelAllowed,
+            allowedWhenNotEmpty: allowedWhenNotEmpty,
             hasMatchingFuel: matchingFuel != null,
             isAtomicFueling: comp.Props.atomicFueling,
             availableTankFuel: available,

@@ -130,7 +130,7 @@ public sealed class JobDriver_FillFromPipeNet : JobDriver
         {
             Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
             if (tank == null
-                || !PipeTransferCooldownRegistry.IsBuildingOperational(TargetA.Thing)
+                || !PipeTransferCooldownRegistry.IsBuildingValidForActor(pawn, TargetA.Thing)
                 || !PipeSystemBridge.TryGetPipeNetForLiquid(TargetA.Thing, job.thingDefToCarry, out PipeNetHandle handle)
                 || !handle.IsValid)
             {
@@ -284,7 +284,7 @@ public sealed class JobDriver_PumpToPipeNet : JobDriver
             Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
             if (tank == null
                 || TargetA.Thing == null
-                || !PipeTransferCooldownRegistry.IsBuildingOperational(TargetA.Thing)
+                || !PipeTransferCooldownRegistry.IsBuildingValidForActor(pawn, TargetA.Thing)
                 || PipeNetTransferRules.IsExcludedPumpBackBuilding(TargetA.Thing.def.defName)
                 || !PipeSystemBridge.TryGetPipeNetForLiquid(TargetA.Thing, job.thingDefToCarry, out PipeNetHandle handle)
                 || !handle.IsValid)

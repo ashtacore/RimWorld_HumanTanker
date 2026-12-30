@@ -81,7 +81,6 @@ public sealed class WorkGiver_DrawFromVat : WorkGiver_Scanner
                 isDead: vatPawn.Dead,
                 isDrafted: vatPawn.Drafted,
                 isHostileToActor: vatPawn.HostileTo(pawn),
-                isPrisonerOfColony: vatPawn.IsPrisonerOfColony,
                 isInAggroMentalState: vatPawn.InAggroMentalState,
                 isPrisonBreaking: PrisonBreakUtility.IsPrisonBreaking(vatPawn),
                 hasTank: true))
@@ -152,12 +151,13 @@ public sealed class WorkGiver_DrawFromVat : WorkGiver_Scanner
             ? chamberSettings.Priority
             : StoragePriority.Unstored;
 
+        Faction expectedFaction = pawn.IsPrisonerOfColony ? Faction.OfPlayer : pawn.Faction;
         if (!StoreUtility.TryFindBestBetterStoreCellFor(
                 sample,
                 pawn,
                 pawn.Map,
                 sourcePriority,
-                pawn.Faction,
+                expectedFaction,
                 out IntVec3 destCell,
                 needAccurateResult: true))
         {

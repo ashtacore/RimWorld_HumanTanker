@@ -46,17 +46,12 @@ public sealed class WorkGiver_PipeTransfer : WorkGiver_Scanner
 
     private static PipeJobPlan TryPlanPipeJob(Pawn pawn, Thing t, bool forced)
     {
-        if (t == null || t.Destroyed || !t.Spawned || t.IsForbidden(pawn) || t.Faction != pawn.Faction)
+        if (!PipeTransferCooldownRegistry.IsBuildingValidForActor(pawn, t))
         {
             return default;
         }
 
         if (!PipeSystemBridge.IsValidPipeAccessBuilding(t))
-        {
-            return default;
-        }
-
-        if (!PipeTransferCooldownRegistry.IsBuildingOperational(t))
         {
             return default;
         }

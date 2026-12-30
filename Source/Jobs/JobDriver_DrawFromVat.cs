@@ -58,6 +58,12 @@ public sealed class JobDriver_DrawFromVat : JobDriver
         applyDraw.defaultCompleteMode = ToilCompleteMode.Instant;
         applyDraw.initAction = () =>
         {
+            if (IsVatTargetInvalid())
+            {
+                EndJobWith(JobCondition.Incompletable);
+                return;
+            }
+
             Pawn? vatPawn = TargetA.Thing as Pawn;
             Hediff_HumanTank? vatTank = TankUtility.TryGetTank(vatPawn);
             ThingDef? targetDef = job.thingDefToCarry;
@@ -118,12 +124,16 @@ public sealed class JobDriver_DrawFromVat : JobDriver
             return true;
         }
 
+        if (!job.playerForced && vatPawn.IsForbidden(pawn))
+        {
+            return true;
+        }
+
         return !TankJobGuardRules.IsVatTargetUsable(
             isSpawned: vatPawn.Spawned,
             isDead: vatPawn.Dead,
             isDrafted: vatPawn.Drafted,
             isHostileToActor: vatPawn.HostileTo(pawn),
-            isPrisonerOfColony: vatPawn.IsPrisonerOfColony,
             isInAggroMentalState: vatPawn.InAggroMentalState,
             isPrisonBreaking: PrisonBreakUtility.IsPrisonBreaking(vatPawn),
             hasTank: TankUtility.TryGetTank(vatPawn) != null);
@@ -145,7 +155,7 @@ public sealed class JobDriver_DrawFromVat : JobDriver
         ThingDef? targetDef = job.thingDefToCarry;
         if (targetDef == null)
         {
-            return false;
+            return true;
         }
 
         StoragePriority destPriority = GetDestinationPriority();
@@ -172,7 +182,8 @@ public sealed class JobDriver_DrawFromVat : JobDriver
             return StoragePriority.Unstored;
         }
 
-        if (group.parent is Thing parentThing && parentThing.Faction != pawn.Faction)
+        Faction expectedFaction = pawn.IsPrisonerOfColony ? Faction.OfPlayer : pawn.Faction;
+        if (group.parent is Thing parentThing && parentThing.Faction != expectedFaction)
         {
             return StoragePriority.Unstored;
         }
