@@ -69,14 +69,27 @@ public sealed class MapComponent_TankHoseRenderer : MapComponent
             }
 
             bool isDrawFromVat = string.Equals(jobDefName, "HumanTanker_DrawFromVat", StringComparison.Ordinal);
+            bool isFeedFromTanker = string.Equals(jobDefName, "HumanTanker_FeedFromTanker", StringComparison.Ordinal);
+            bool isRefuelFromVat = string.Equals(jobDefName, "HumanTanker_RefuelFromVat", StringComparison.Ordinal);
             bool isMilkJob = string.Equals(jobDefName, "Milk", StringComparison.Ordinal)
                 || string.Equals(jobDefName, "EqualMilking_Milk", StringComparison.Ordinal);
 
             Hediff_HumanTank? pawnTank = TankUtility.TryGetTank(pawn);
-            bool hasTankOrVat = pawnTank != null || isDrawFromVat;
+            bool hasTankOrVat = pawnTank != null || isDrawFromVat || isFeedFromTanker || isRefuelFromVat;
 
-            LocalTargetInfo targetA = pawn.CurJob.targetA;
-            if (!targetA.IsValid)
+            JobDriver? curDriver = pawn.jobs?.curDriver;
+            Toil? curToil = curDriver != null && CurToilGetter != null ? CurToilGetter(curDriver) : null;
+            bool isActiveToil = IsActiveTransferToil(curToil, isMilkJob);
+            bool isMoving = pawn.pather != null && pawn.pather.Moving;
+
+            // For RefuelFromVat, draw hose to TargetB (vat pawn) during WaitDrawFuelFromVat and TargetA (building) during WaitRefuelFromVat
+            LocalTargetInfo hoseTarget = isRefuelFromVat
+                && curToil?.debugName != null
+                && curToil.debugName.IndexOf("DrawFuel", StringComparison.Ordinal) >= 0
+                ? pawn.CurJob.targetB
+                : pawn.CurJob.targetA;
+
+            if (!hoseTarget.IsValid)
             {
                 continue;
             }
@@ -85,28 +98,23 @@ public sealed class MapComponent_TankHoseRenderer : MapComponent
             ThingDef? milkDef = null;
             if (isMilkJob)
             {
-                if (pawnTank == null || targetA.Thing == pawn || pawn.CurJob.targetB.HasThing)
+                if (pawnTank == null || hoseTarget.Thing == pawn || pawn.CurJob.targetB.HasThing)
                 {
                     continue;
                 }
 
-                milkDef = ResolveMilkDef(targetA.Thing);
+                milkDef = ResolveMilkDef(hoseTarget.Thing);
                 if (milkDef == null || pawnTank.EstimateCanAddCount(milkDef, 1) <= 0)
                 {
                     continue;
                 }
             }
 
-            JobDriver? curDriver = pawn.jobs?.curDriver;
-            Toil? curToil = curDriver != null && CurToilGetter != null ? CurToilGetter(curDriver) : null;
-            bool isActiveToil = IsActiveTransferToil(curToil, isMilkJob);
-            bool isMoving = pawn.pather != null && pawn.pather.Moving;
-
             Vector3 startPos = pawn.DrawPos;
             startPos.z -= 0.15f; // Approximate torso anchor
-            Vector3 endPos = targetA.HasThing && targetA.Thing != null && targetA.Thing.Spawned
-                ? targetA.Thing.DrawPos
-                : targetA.CenterVector3;
+            Vector3 endPos = hoseTarget.HasThing && hoseTarget.Thing != null && hoseTarget.Thing.Spawned
+                ? hoseTarget.Thing.DrawPos
+                : hoseTarget.CenterVector3;
 
             float dx = endPos.x - startPos.x;
             float dz = endPos.z - startPos.z;
@@ -117,7 +125,7 @@ public sealed class MapComponent_TankHoseRenderer : MapComponent
                 continue;
             }
 
-            string? liquidDefName = ResolveActiveLiquidDefName(pawnTank, pawn.CurJob, targetA, isDrawFromVat, isMilkJob, milkDef);
+            string? liquidDefName = ResolveActiveLiquidDefName(pawnTank, pawn.CurJob, hoseTarget, isDrawFromVat || isFeedFromTanker, isMilkJob, milkDef);
             HoseColor color = HoseVisualModel.GetLiquidColor(liquidDefName);
             DrawCurvedHose(startPos, endPos, color);
         }

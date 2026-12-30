@@ -76,3 +76,8 @@ public sealed class Recipe_InstallFermentation : Recipe_InstallTankAttachment
 {
     protected override TankAttachmentKind AttachmentKind => TankAttachmentKind.Fermentation;
 }
+
+public sealed class Recipe_InstallMultiFeeder : Recipe_InstallTankAttachment
+{
+    protected override TankAttachmentKind AttachmentKind => TankAttachmentKind.MultiFeeder;
+}

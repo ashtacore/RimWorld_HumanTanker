@@ -7,7 +7,8 @@ public enum TankAttachmentKind
     AutoFeed,
     Refrigeration,
     CompressionValve,
-    Fermentation
+    Fermentation,
+    MultiFeeder
 }
 
 public readonly record struct FermentationStepResult(float NewProgress, bool Completed);
