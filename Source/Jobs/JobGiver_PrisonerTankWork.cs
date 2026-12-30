@@ -117,7 +117,7 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
             ? settings.Priority
             : StoragePriority.Unstored;
 
-        if (!StoreUtility.TryFindBestBetterStoreCellFor(
+        if (!PrisonExpandedBridge.TryFindBestBetterStoreCell(
                 sample,
                 pawn,
                 pawn.Map,
@@ -160,6 +160,7 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
         }
 
         List<Thing> haulables = map.listerThings.ThingsInGroup(ThingRequestGroup.HaulableEver);
+        PrisonExpandedSectorContext sectorCtx = PrisonExpandedBridge.GetSectorContext(pawn);
         Thing? bestFirst = null;
         float bestDistSq = float.MaxValue;
         IntVec3 pawnPos = pawn.Position;
@@ -168,6 +169,11 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
         {
             Thing t = haulables[i];
             if (t == null || t.Destroyed || !t.Spawned || t.IsBurning() || t.IsForbidden(Faction.OfPlayer) || t.IsForbidden(pawn))
+            {
+                continue;
+            }
+
+            if (!PrisonExpandedBridge.IsCellAllowed(in sectorCtx, t.Position))
             {
                 continue;
             }
@@ -218,7 +224,13 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
             for (int i = 0; i < sameDef.Count; i++)
             {
                 Thing other = sameDef[i];
-                if (other == bestFirst || other.Destroyed || !other.Spawned || other.IsBurning() || other.IsForbidden(Faction.OfPlayer) || other.IsForbidden(pawn))
+                if (other == bestFirst
+                    || other.Destroyed
+                    || !other.Spawned
+                    || other.IsBurning()
+                    || other.IsForbidden(Faction.OfPlayer)
+                    || other.IsForbidden(pawn)
+                    || !PrisonExpandedBridge.IsCellAllowed(in sectorCtx, other.Position))
                 {
                     continue;
                 }
@@ -262,7 +274,7 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
         }
 
         return pawn.Map != null
-            && StoreUtility.TryFindBestBetterStoreCellFor(
+            && PrisonExpandedBridge.TryFindBestBetterStoreCell(
                 stack,
                 pawn,
                 pawn.Map,

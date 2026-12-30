@@ -154,10 +154,13 @@ public sealed class JobDriver_FillTank : JobDriver
             return false;
         }
 
+        bool forbidden = IsThingForbiddenForActor(thing)
+            || (pawn.IsPrisonerOfColony && !PrisonExpandedBridge.IsCellAllowedForPrisoner(pawn, thing.Position));
+
         return TankJobGuardRules.IsFillTargetValidMidJob(
             existsAndSpawned: thing.Spawned,
             isDestroyed: thing.Destroyed,
-            isForbiddenForActor: IsThingForbiddenForActor(thing),
+            isForbiddenForActor: forbidden,
             isBurning: thing.IsBurning(),
             tankCanAddUnits: tank.EstimateCanAddCount(thing.def, 1));
     }

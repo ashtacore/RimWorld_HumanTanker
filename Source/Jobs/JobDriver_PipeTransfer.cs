@@ -64,7 +64,10 @@ public static class PipeTransferCooldownRegistry
             return false;
         }
 
-        bool forbidden = target.IsForbidden(pawn) || (pawn.IsPrisonerOfColony && target.IsForbidden(Faction.OfPlayer));
+        bool forbidden = target.IsForbidden(pawn)
+            || (pawn.IsPrisonerOfColony
+                && (target.IsForbidden(Faction.OfPlayer)
+                    || !PrisonExpandedBridge.IsCellAllowedForPrisoner(pawn, target.Position)));
         Faction expectedFaction = pawn.IsPrisonerOfColony ? Faction.OfPlayer : pawn.Faction;
         return TankJobGuardRules.IsPipeBuildingValidForActor(
             existsAndSpawned: target.Spawned,

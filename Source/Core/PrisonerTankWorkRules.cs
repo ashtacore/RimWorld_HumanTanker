@@ -45,8 +45,9 @@ public static class PrisonerTankWorkRules
 
     /// <summary>
     /// Determines whether a prisoner may perform Human Tanker work under Prison Expanded's regime system.
-    /// Unmanaged (vanilla) prisoners always pass unless active in a penal squad; managed prisoners in a
-    /// painted prison only perform tank work during Work or Free phases when not confined.
+    /// Unmanaged (vanilla) prisoners always pass unless confined (solitary) or active in a penal squad;
+    /// managed prisoners in a painted prison only perform tank work during the Work phase so Free-phase
+    /// recreation/joy/calls/shopping are never preempted.
     /// </summary>
     public static bool AllowsTankWorkInPrisonExpanded(
         bool isManagedPrisoner,
@@ -64,7 +65,21 @@ public static class PrisonerTankWorkRules
             return true;
         }
 
-        return regimePhaseValue == (int)PrisonExpandedRegimePhase.Work
-            || regimePhaseValue == (int)PrisonExpandedRegimePhase.Free;
+        return regimePhaseValue == (int)PrisonExpandedRegimePhase.Work;
+    }
+
+    /// <summary>
+    /// Tests whether a Prison Expanded sector index (PrisonSector: None=0, Shared=1, Protective=2..DeathRow=6)
+    /// is permitted by a prisoner's AllowedSectorMask bitmask (1 &lt;&lt; sector).
+    /// Sector 0 (None / outside painted prison) is always rejected for managed prisoners.
+    /// </summary>
+    public static bool IsSectorAllowed(int sectorValue, byte allowedSectorMask)
+    {
+        if (sectorValue <= 0 || sectorValue >= 8)
+        {
+            return false;
+        }
+
+        return (allowedSectorMask & (1 << sectorValue)) != 0;
     }
 }

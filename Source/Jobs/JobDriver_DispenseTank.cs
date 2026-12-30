@@ -122,7 +122,8 @@ public sealed class JobDriver_DispenseTank : JobDriver
             return true;
         }
 
-        bool forbidden = TargetA.Cell.IsForbidden(pawn);
+        bool forbidden = TargetA.Cell.IsForbidden(pawn)
+            || (pawn.IsPrisonerOfColony && !PrisonExpandedBridge.IsCellAllowedForPrisoner(pawn, TargetA.Cell));
         StoragePriority destPriority = GetCellPriority(map, TargetA.Cell, targetDef);
         int available = ComputeDispenseCount(tank, targetDef, map, TargetA.Cell, job.count, destPriority);
 
