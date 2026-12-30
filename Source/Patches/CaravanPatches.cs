@@ -435,20 +435,32 @@ internal static class CaravanProjectionContext
     public static bool HasNonAutoFeedEatersInLord(Lord? lord)
     {
         List<Pawn>? owned = lord?.ownedPawns;
-        if (owned == null || owned.Count <= 1)
+        if (owned == null)
+        {
+            return true; // Fail closed when caravan Lord is unknown so companion food is never prematurely siphoned
+        }
+
+        if (owned.Count <= 1)
         {
             return false;
+        }
+
+        PlanetTile tile = lord!.Map != null ? lord.Map.Tile : PlanetTile.Invalid;
+        int ticksAbs = Find.TickManager?.TicksAbs ?? 0;
+        bool hasLactatingFeeder = false;
+        for (int i = 0; i < owned.Count; i++)
+        {
+            if (IsLactatingFeeder(owned[i]))
+            {
+                hasLactatingFeeder = true;
+                break;
+            }
         }
 
         for (int i = 0; i < owned.Count; i++)
         {
             Pawn p = owned[i];
-            if (p == null || p.Dead || p.RaceProps?.EatsFood != true || p.needs?.food == null || p.Deathresting)
-            {
-                continue;
-            }
-
-            if (VirtualPlantsUtility.CanEverEatVirtualPlants(p))
+            if (!NeedsSharedCaravanFood(p, tile, ticksAbs, hasLactatingFeeder))
             {
                 continue;
             }
@@ -1302,7 +1314,7 @@ public static class Patch_PrepareCaravan_FindBestCarrier_PreferTanker
             }
         }
 
-        Lord? lord = __instance.pawn.GetLord();
+        Lord? lord = __instance.job?.lord ?? __instance.pawn.GetLord();
         List<Pawn>? ownedPawns = lord?.ownedPawns;
         if (ownedPawns == null || ownedPawns.Count == 0)
         {
@@ -1406,13 +1418,17 @@ public static class Patch_PrepareCaravan_GatherItems_ImmediateTankRoute
 
         __result.AddFinishAction(() =>
         {
-            bool allowFoodSiphon = !CaravanProjectionContext.HasNonAutoFeedEatersInLord(__instance.pawn?.GetLord());
+            Lord? lord = __instance.job?.lord ?? __instance.pawn?.GetLord();
+            bool allowFoodSiphon = !CaravanProjectionContext.HasNonAutoFeedEatersInLord(lord);
             if (__instance.Carrier != null)
             {
                 CaravanProjectionContext.RouteOwnInventoryLiquidsIntoTank(__instance.Carrier, allowFoodSiphon);
             }
 
-            if (__instance.pawn != null && __instance.pawn != __instance.Carrier)
+            if (__instance.pawn != null
+                && __instance.pawn != __instance.Carrier
+                && lord != null
+                && __instance.pawn.GetLord() == lord)
             {
                 CaravanProjectionContext.RouteOwnInventoryLiquidsIntoTank(__instance.pawn, allowFoodSiphon);
             }
@@ -1498,7 +1514,7 @@ public static class Patch_Caravan_NotifyMerged_FillTanks
             return;
         }
 
-        if (CaravanProjectionContext.RouteCaravanLiquidsIntoTanks(__instance))
+        if (CaravanProjectionContext.RouteCaravanLiquidsIntoTanks(__instance, allowFoodSiphon: !__instance.autoJoinable))
         {
             __instance.RecacheInventory();
         }
