@@ -143,8 +143,14 @@ internal static class DirectTankFeedHelper
             return false;
         }
 
+        ThingDef? vanillaFoodDef = FoodUtility.GetFinalIngestibleDef(vanillaFood, harvest: false);
+        if (vanillaFoodDef?.ingestible == null)
+        {
+            return false;
+        }
+
         float vanillaDist = (vanillaFood.Position - pawn.Position).LengthHorizontal;
-        float vanillaOptimality = FoodUtility.FoodOptimality(pawn, vanillaFood, vanillaFood.def, vanillaDist, takingToInventory: false);
+        float vanillaOptimality = FoodUtility.FoodOptimality(pawn, vanillaFood, vanillaFoodDef, vanillaDist, takingToInventory: false);
         if (!float.IsFinite(vanillaOptimality))
         {
             return false;
@@ -332,7 +338,7 @@ public static class Patch_Pawn_JobTracker_DeferWorkDuringStandardTankFeed
                 tankerDowned: pawn.Downed,
                 tankerInMentalState: pawn.InMentalState,
                 nextJobIsEmergency: JobDriver_FeedFromTanker.IsEmergencyJob(nextDef),
-                nextJobIsPlayerForced: nextJob.playerForced,
+                nextJobIsPlayerForced: nextJob.playerForced || __result.FromQueue,
                 nextJobIsIdleWait: isIdleWait))
         {
             return;

@@ -450,7 +450,7 @@ public sealed class JobDriver_RefuelFromVat : JobDriver
             Thing? carried = pawn.carryTracker.CarriedThing;
             if (totalTaken <= 0 || carried == null || (comp.Props.atomicFueling && carried.stackCount < needed))
             {
-                if (carried != null && !carried.Destroyed && carried.stackCount > 0)
+                if (totalTaken > 0 && carried != null && carried.def == fuelDef && !carried.Destroyed && carried.stackCount > 0)
                 {
                     pawn.carryTracker.innerContainer.Remove(carried);
                     vatTank.TryAddLiquid(carried);
