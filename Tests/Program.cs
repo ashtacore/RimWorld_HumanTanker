@@ -825,9 +825,12 @@ internal static class Program
         // Vanilla seed cannot be overwritten
         AssertEqual(false, reg.TryRegister(new FermentationRecipe("Wort", "Mod_Ale", 4f, 2f), true, true, true, false, false), "Does not overwrite vanilla Wort seed");
 
-        // Valid modded liquid alcohol recipe (e.g. VBE wine / spirits)
+        // Valid modded liquid alcohol recipe (e.g. VBE wine / multi-stage whiskey aging)
         AssertEqual(true, reg.TryRegister(new FermentationRecipe("VBE_Must", "VBE_Wine", 12f, 1f), true, true, true, false, false), "Registers modded wine fermentation");
         AssertEqual(true, reg.TryRegister(new FermentationRecipe("VBE_WhiskeyMash", "VBE_Whiskey", 18f, 0.5f), true, true, true, false, false), "Registers non-1:1 whiskey fermentation");
+        AssertEqual(true, reg.TryRegister(new FermentationRecipe("VBE_Whiskey", "VBE_DoubleWhiskey", 24f, 1f), true, true, true, false, false), "Allows valid multi-stage aging chain");
+        AssertEqual(false, reg.TryRegister(new FermentationRecipe("VBE_DoubleWhiskey", "VBE_WhiskeyMash", 6f, 1f), true, true, true, false, false), "Rejects multi-step recipe cycle (Mash -> Whiskey -> Double -> Mash)");
+        AssertEqual(false, reg.TryRegister(new FermentationRecipe("VBE_Wine", "VBE_Must", 6f, 1f), true, true, true, false, false), "Rejects 2-step recipe cycle (Must -> Wine -> Must)");
 
         // Rejects solids, non-ingestibles, powered machines, multi-ingredient, and instant crafting
         AssertEqual(false, reg.TryRegister(new FermentationRecipe("Milk", "VCE_Cheese", 6f, 1f), true, outputIsStorableLiquid: false, true, false, false), "Rejects liquid-to-solid cheese aging");

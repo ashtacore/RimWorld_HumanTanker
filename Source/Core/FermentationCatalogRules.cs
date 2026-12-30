@@ -69,6 +69,21 @@ public sealed class FermentationRegistry
             return false;
         }
 
+        // Prevent multi-step cycles (A -> B -> ... -> A) while still allowing valid multi-stage chains (Mash -> Whiskey -> DoubleWhiskey)
+        string cursor = recipe.OutputDefName;
+        int steps = 0;
+        int maxSteps = _recipes.Count + 1;
+        while (steps <= maxSteps && _recipes.TryGetValue(cursor, out FermentationRecipe next))
+        {
+            if (string.Equals(next.OutputDefName, recipe.InputDefName, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            cursor = next.OutputDefName;
+            steps++;
+        }
+
         _recipes[recipe.InputDefName] = recipe;
         return true;
     }

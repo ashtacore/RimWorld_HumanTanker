@@ -1040,10 +1040,12 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
         }
 
         int remainingOutput = FermentationRegistry.ComputeOutputCount(totalInput, recipe.YieldRatio);
+        int stackLimit = Math.Max(1, outputDef.stackLimit);
+        ThingDef? outputStuff = outputDef.MadeFromStuff ? GenStuff.DefaultStuffFor(outputDef) : null;
         while (remainingOutput > 0)
         {
-            int stackSize = Math.Min(remainingOutput, outputDef.stackLimit);
-            Thing product = ThingMaker.MakeThing(outputDef);
+            int stackSize = Math.Min(remainingOutput, stackLimit);
+            Thing product = ThingMaker.MakeThing(outputDef, outputStuff);
             product.stackCount = stackSize;
             CompQuality? quality = product.TryGetComp<CompQuality>();
             quality?.SetQuality(QualityCategory.Normal, ArtGenerationContext.Colony);
