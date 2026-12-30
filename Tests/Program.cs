@@ -1012,6 +1012,28 @@ internal static class Program
             settings: settings);
         AssertNear(5.625f, sharedReserveDays, 0.005f, "Both Auto-Feed tanker and companion get 5.625 days without starvation");
 
+        // 5b. Auto-Feed tanker who ALREADY has 10 Paste (9.0 nut) in tank does NOT steal half of companion's 10 Paste
+        CaravanTankerSnapshot alreadyFedAutoFridge = new()
+        {
+            PawnId = 205,
+            TotalCapacityLiters = 10f,
+            CapacityLimitFraction = 1f,
+            HasAutoFeed = true,
+            HasRefrigeration = true,
+            BaseDailyNutritionNeed = 1.6f,
+            ChamberALiquidDef = "MealNutrientPaste",
+            ChamberALiters = 4.5f,
+            ExistingNutritiousBatches = [new TankFoodBatch(9.0f, float.PositiveInfinity)],
+            AcceptsChamberA = def => def == "MealNutrientPaste"
+        };
+        CaravanProjectionResult alreadyFedProj = CaravanProjectionModel.Simulate(
+            [alreadyFedAutoFridge],
+            [paste10],
+            settings,
+            otherSharedEatersDailyNutrition: 1.6f,
+            nonLiquidCaravanFoodNutrition: 0f);
+        AssertNear(0f, alreadyFedProj.ProjectedFoodRemovedFromSharedNutrition, 0.01f, "Already-stocked Auto-Feed tanker steals 0 of companion's paste");
+
         // 6. Mixed caravan with 10 Paste + 10 Simple Meals (non-liquid): companion covered by Simple Meals, all 10 Paste go to tank
         CaravanProjectionResult mixedProj = CaravanProjectionModel.Simulate(
             [emptyAutoFridge],

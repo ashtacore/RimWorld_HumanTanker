@@ -22,7 +22,19 @@ namespace HumanTanker.Patches;
 /// </summary>
 internal static class CaravanProjectionContext
 {
-    private static readonly Func<Dialog_FormCaravan, Map?>? GetFormCaravanMap = CreateFormCaravanMapGetter();
+    private static readonly Func<Dialog_FormCaravan, Map?>? GetFormCaravanMap = CreateFieldGetter<Dialog_FormCaravan, Map?>("map");
+    private static readonly Func<Dialog_FormCaravan, bool>? GetMassUsageDirty = CreateFieldGetter<Dialog_FormCaravan, bool>("massUsageDirty");
+    private static readonly Func<Dialog_FormCaravan, bool>? GetMassCapacityDirty = CreateFieldGetter<Dialog_FormCaravan, bool>("massCapacityDirty");
+    private static readonly Func<Dialog_FormCaravan, bool>? GetDaysWorthOfFoodDirty = CreateFieldGetter<Dialog_FormCaravan, bool>("daysWorthOfFoodDirty");
+    private static readonly Func<Dialog_FormCaravan, bool>? GetTilesPerDayDirty = CreateFieldGetter<Dialog_FormCaravan, bool>("tilesPerDayDirty");
+    private static readonly Func<Dialog_FormCaravan, bool>? GetTicksToArriveDirty = CreateFieldGetter<Dialog_FormCaravan, bool>("ticksToArriveDirty");
+    private static readonly Func<Dialog_FormCaravan, PlanetTile>? GetDestinationTile = CreateFieldGetter<Dialog_FormCaravan, PlanetTile>("destinationTile");
+    private static readonly Func<Pawn_InventoryTracker, List<Thing>?>? GetUnpackedCaravanItems = CreateFieldGetter<Pawn_InventoryTracker, List<Thing>?>("unpackedCaravanItems");
+
+    public static List<Thing>? TryGetUnpackedCaravanItems(Pawn_InventoryTracker? inv)
+    {
+        return inv != null && GetUnpackedCaravanItems != null ? GetUnpackedCaravanItems(inv) : null;
+    }
 
     [ThreadStatic]
     private static CaravanProjectionResult? _activeProjection;
@@ -30,8 +42,20 @@ internal static class CaravanProjectionContext
     [ThreadStatic]
     private static int _transporterDialogDepth;
 
+    [ThreadStatic]
+    private static int _makeCaravanDepth;
+
+    [ThreadStatic]
+    private static int _exitMapJoinDepth;
+
+    [ThreadStatic]
+    private static Dialog_FormCaravan? _activeSupplySelectionDialog;
+
     public static CaravanProjectionResult? Current => _activeProjection;
     public static bool IsInTransporterDialog => _transporterDialogDepth > 0;
+    public static bool IsInMakeCaravan => _makeCaravanDepth > 0;
+    public static bool IsInExitMapJoin => _exitMapJoinDepth > 0;
+    public static Dialog_FormCaravan? ActiveSupplySelectionDialog => _activeSupplySelectionDialog;
 
     public static void EnterTransporterDialog() => _transporterDialogDepth++;
 
@@ -41,6 +65,57 @@ internal static class CaravanProjectionContext
         {
             _transporterDialogDepth--;
         }
+    }
+
+    public static void EnterMakeCaravan() => _makeCaravanDepth++;
+
+    public static void ExitMakeCaravan()
+    {
+        if (_makeCaravanDepth > 0)
+        {
+            _makeCaravanDepth--;
+        }
+    }
+
+    public static void EnterExitMapJoin() => _exitMapJoinDepth++;
+
+    public static void ExitExitMapJoin()
+    {
+        if (_exitMapJoinDepth > 0)
+        {
+            _exitMapJoinDepth--;
+        }
+    }
+
+    public static Dialog_FormCaravan? PushSupplySelectionDialog(Dialog_FormCaravan? dialog)
+    {
+        Dialog_FormCaravan? prev = _activeSupplySelectionDialog;
+        _activeSupplySelectionDialog = dialog;
+        return prev;
+    }
+
+    public static void PopSupplySelectionDialog(Dialog_FormCaravan? previous)
+    {
+        _activeSupplySelectionDialog = previous;
+    }
+
+    public static bool IsDialogGetterDirty(Dialog_FormCaravan? dialog, string? methodName)
+    {
+        if (dialog == null || string.IsNullOrEmpty(methodName))
+        {
+            return false;
+        }
+
+        return methodName switch
+        {
+            "get_MassUsage" => GetMassUsageDirty == null || GetMassUsageDirty(dialog),
+            "get_MassCapacity" => GetMassCapacityDirty == null || GetMassCapacityDirty(dialog),
+            "get_DaysWorthOfFood" => GetDaysWorthOfFoodDirty == null || GetDaysWorthOfFoodDirty(dialog),
+            "get_TilesPerDay" => GetTilesPerDayDirty == null || GetTilesPerDayDirty(dialog),
+            "get_TicksToArrive" => (GetTicksToArriveDirty == null || GetTicksToArriveDirty(dialog))
+                && (GetDestinationTile == null || GetDestinationTile(dialog).Valid),
+            _ => true
+        };
     }
 
     public static PlanetTile GetTileForDialog(Dialog_FormCaravan? dialog)
@@ -116,6 +191,22 @@ internal static class CaravanProjectionContext
             return null;
         }
 
+        List<Pawn> sharedCompanions = new();
+        for (int i = 0; i < selectedPawns.Count; i++)
+        {
+            Pawn pawn = selectedPawns[i];
+            if (!NeedsSharedCaravanFood(pawn, tile, ticksAbs, hasLactatingFeeder))
+            {
+                continue;
+            }
+
+            Hediff_HumanTank? t = TankUtility.TryGetTank(pawn);
+            if (t == null || !t.HasAutoFeed)
+            {
+                sharedCompanions.Add(pawn);
+            }
+        }
+
         List<CaravanLiquidTransferItem> liquids = new();
         Dictionary<string, Thing> sampleByDefName = new(StringComparer.Ordinal);
         float nonLiquidFoodNutrition = 0f;
@@ -139,7 +230,10 @@ internal static class CaravanProjectionContext
 
             if (!LiquidCatalog.IsStorableLiquid(def))
             {
-                if (unitNutrition > 0f && !def.IsDrug && def.ingestible.preferability != FoodPreferability.NeverForNutrition)
+                if (unitNutrition > 0f
+                    && !def.IsDrug
+                    && def.ingestible.preferability != FoodPreferability.NeverForNutrition
+                    && AnyPawnWillEat(sharedCompanions, t.AnyThing))
                 {
                     nonLiquidFoodNutrition += unitNutrition * t.CountToTransfer;
                 }
@@ -410,7 +504,7 @@ internal static class CaravanProjectionContext
     /// while respecting each tanker's capacity limit/filter and preserving non-AutoFeed companions'
     /// proportional food share so companions never starve on the world map.
     /// </summary>
-    public static bool RouteCaravanLiquidsIntoTanks(Caravan? caravan)
+    public static bool RouteCaravanLiquidsIntoTanks(Caravan? caravan, bool allowFoodSiphon = true)
     {
         if (caravan == null)
         {
@@ -436,8 +530,10 @@ internal static class CaravanProjectionContext
         }
 
         List<(Pawn Pawn, Hediff_HumanTank Tank)> tankers = new();
+        List<Pawn> sharedCompanions = new();
         float autoFeedDaily = 0f;
         float otherSharedDaily = 0f;
+        float existingUsableAutoFeedTotal = 0f;
 
         for (int i = 0; i < pawns.Count; i++)
         {
@@ -456,10 +552,25 @@ internal static class CaravanProjectionContext
                 if (tank.HasAutoFeed)
                 {
                     autoFeedDaily += daily;
+                    if (needsFood && daily > 0f)
+                    {
+                        List<TankFoodBatch> existingBatches = new(4);
+                        AccumulateTankNutritiousBatches(p, tank.ChamberA, tank.HasRefrigeration, tile, existingBatches);
+                        if (tank.IsDualTank)
+                        {
+                            AccumulateTankNutritiousBatches(p, tank.ChamberB, tank.HasRefrigeration, tile, existingBatches);
+                        }
+
+                        existingUsableAutoFeedTotal += CaravanProjectionModel.ComputeUsableNutritionBeforeRot(existingBatches, daily);
+                    }
                 }
                 else
                 {
                     otherSharedDaily += daily;
+                    if (needsFood)
+                    {
+                        sharedCompanions.Add(p);
+                    }
                 }
 
                 if (tank.RemainingEffectiveCapacityLiters >= TankMath.MinUnitLiters)
@@ -470,6 +581,10 @@ internal static class CaravanProjectionContext
             else
             {
                 otherSharedDaily += daily;
+                if (needsFood)
+                {
+                    sharedCompanions.Add(p);
+                }
             }
         }
 
@@ -478,36 +593,48 @@ internal static class CaravanProjectionContext
             return false;
         }
 
-        // Compute total shared caravan food nutrition currently in inventories so companion reserve stays intact
+        // Compute total shared caravan food nutrition edible by companions so animal-only feed (e.g. Hay)
+        // never fools companion reserve math and already-stored tank nutrition is respected.
         float totalInventoryFoodNutrition = 0f;
-        for (int pIdx = 0; pIdx < pawns.Count; pIdx++)
+        if (allowFoodSiphon)
         {
-            ThingOwner<Thing>? inv = pawns[pIdx]?.inventory?.innerContainer;
-            if (inv == null)
+            for (int pIdx = 0; pIdx < pawns.Count; pIdx++)
             {
-                continue;
-            }
-
-            for (int itemIdx = 0; itemIdx < inv.Count; itemIdx++)
-            {
-                Thing item = inv[itemIdx];
-                if (item == null || item.Destroyed || item.stackCount <= 0 || !item.def.IsNutritionGivingIngestible)
+                ThingOwner<Thing>? inv = pawns[pIdx]?.inventory?.innerContainer;
+                if (inv == null)
                 {
                     continue;
                 }
 
-                float nut = item.def.ingestible.CachedNutrition;
-                if (nut > 0f && !item.def.IsDrug && item.def.ingestible.preferability != FoodPreferability.NeverForNutrition)
+                for (int itemIdx = 0; itemIdx < inv.Count; itemIdx++)
                 {
-                    totalInventoryFoodNutrition += nut * item.stackCount;
+                    Thing item = inv[itemIdx];
+                    if (item == null || item.Destroyed || item.stackCount <= 0 || !item.def.IsNutritionGivingIngestible)
+                    {
+                        continue;
+                    }
+
+                    float nut = item.def.ingestible.CachedNutrition;
+                    if (nut <= 0f || item.def.IsDrug || item.def.ingestible.preferability == FoodPreferability.NeverForNutrition)
+                    {
+                        continue;
+                    }
+
+                    if (LiquidCatalog.IsStorableLiquid(item.def) || AnyPawnWillEat(sharedCompanions, item))
+                    {
+                        totalInventoryFoodNutrition += nut * item.stackCount;
+                    }
                 }
             }
         }
 
-        float remainingSiphonableFoodNut = CaravanProjectionModel.ComputeMaxSiphonableFoodNutrition(
-            totalInventoryFoodNutrition,
-            autoFeedDaily,
-            otherSharedDaily);
+        float remainingSiphonableFoodNut = allowFoodSiphon
+            ? CaravanProjectionModel.ComputeMaxSiphonableFoodNutrition(
+                totalInventoryFoodNutrition,
+                autoFeedDaily,
+                otherSharedDaily,
+                existingUsableAutoFeedTotal)
+            : 0f;
 
         bool movedAny = false;
         for (int pIdx = 0; pIdx < pawns.Count; pIdx++)
@@ -528,11 +655,15 @@ internal static class CaravanProjectionContext
 
                 float unitNutrition = item.def.IsNutritionGivingIngestible ? item.def.ingestible.CachedNutrition : 0f;
                 bool isFood = IsNutritiousAutoFeedDef(item.def, unitNutrition);
+                if (isFood && !allowFoodSiphon)
+                {
+                    continue;
+                }
 
                 for (int tIdx = 0; tIdx < tankers.Count && !item.Destroyed && item.stackCount > 0; tIdx++)
                 {
                     (Pawn tankerPawn, Hediff_HumanTank tank) = tankers[tIdx];
-                    if (!CanRouteCaravanItemIntoTank(tankerPawn, tank, item))
+                    if (!CanRouteCaravanItemIntoTank(tankerPawn, tank, item, allowFoodSiphon))
                     {
                         continue;
                     }
@@ -689,23 +820,42 @@ internal static class CaravanProjectionContext
             : MathF.Max(0f, currentTicks / (float)GenDate.TicksPerDay);
     }
 
-    private static Func<Dialog_FormCaravan, Map?>? CreateFormCaravanMapGetter()
+    private static bool AnyPawnWillEat(List<Pawn> pawns, Thing? item)
+    {
+        if (item == null || item.Destroyed || pawns == null || pawns.Count == 0)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < pawns.Count; i++)
+        {
+            Pawn p = pawns[i];
+            if (p != null && !p.Dead && FoodUtility.WillEat(p, item, p, careIfNotAcceptableForTitle: false))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static Func<TInstance, TResult>? CreateFieldGetter<TInstance, TResult>(string fieldName)
     {
         try
         {
-            FieldInfo? mapField = typeof(Dialog_FormCaravan).GetField("map", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
-            if (mapField == null || mapField.FieldType != typeof(Map))
+            FieldInfo? field = typeof(TInstance).GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+            if (field == null || field.FieldType != typeof(TResult))
             {
                 return null;
             }
 
-            ParameterExpression param = Expression.Parameter(typeof(Dialog_FormCaravan), "dlg");
-            MemberExpression access = Expression.Field(param, mapField);
-            return Expression.Lambda<Func<Dialog_FormCaravan, Map?>>(access, param).Compile();
+            ParameterExpression param = Expression.Parameter(typeof(TInstance), "inst");
+            MemberExpression access = Expression.Field(param, field);
+            return Expression.Lambda<Func<TInstance, TResult>>(access, param).Compile();
         }
         catch (Exception ex)
         {
-            HumanTankerLog.Warning($"Failed to bind Dialog_FormCaravan.map getter: {ex.Message}");
+            HumanTankerLog.Warning($"Failed to bind {typeof(TInstance).Name}.{fieldName} getter: {ex.Message}");
             return null;
         }
     }
@@ -744,7 +894,7 @@ public static class Patch_Dialog_FormCaravan_ProjectionGetters
     [HarmonyTargetMethods]
     public static IEnumerable<MethodBase> TargetMethods()
     {
-        string[] propNames = ["MassUsage", "MassCapacity", "DaysWorthOfFood", "TicksToArrive"];
+        string[] propNames = ["MassUsage", "MassCapacity", "DaysWorthOfFood", "TilesPerDay", "TicksToArrive"];
         for (int i = 0; i < propNames.Length; i++)
         {
             MethodInfo? getter = AccessTools.PropertyGetter(typeof(Dialog_FormCaravan), propNames[i]);
@@ -756,9 +906,9 @@ public static class Patch_Dialog_FormCaravan_ProjectionGetters
     }
 
     [HarmonyPrefix]
-    public static void Prefix(Dialog_FormCaravan __instance, out (bool Pushed, CaravanProjectionResult? Previous) __state)
+    public static void Prefix(Dialog_FormCaravan __instance, MethodBase __originalMethod, out (bool Pushed, CaravanProjectionResult? Previous) __state)
     {
-        if (CaravanProjectionContext.Current != null)
+        if (CaravanProjectionContext.Current != null || !CaravanProjectionContext.IsDialogGetterDirty(__instance, __originalMethod?.Name))
         {
             __state = (false, null);
             return;
@@ -776,6 +926,20 @@ public static class Patch_Dialog_FormCaravan_ProjectionGetters
         {
             CaravanProjectionContext.Pop(__state.Previous);
         }
+    }
+}
+
+[HarmonyPatch(typeof(Dialog_FormCaravan), "SelectApproximateBestTravelSupplies")]
+public static class Patch_Dialog_FormCaravan_SelectSuppliesScope
+{
+    public static void Prefix(Dialog_FormCaravan __instance, out Dialog_FormCaravan? __state)
+    {
+        __state = CaravanProjectionContext.PushSupplySelectionDialog(__instance);
+    }
+
+    public static void Finalizer(Dialog_FormCaravan? __state)
+    {
+        CaravanProjectionContext.PopSupplySelectionDialog(__state);
     }
 }
 
@@ -869,6 +1033,13 @@ public static class Patch_CaravanTicksPerMoveUtility_TankMobility
             return;
         }
 
+        CaravanProjectionResult? supplyProj = null;
+        if (CaravanProjectionContext.Current == null && CaravanProjectionContext.ActiveSupplySelectionDialog != null)
+        {
+            Dialog_FormCaravan dlg = CaravanProjectionContext.ActiveSupplySelectionDialog;
+            supplyProj = CaravanProjectionContext.BuildFromTransferables(dlg.transferables, CaravanProjectionContext.GetTileForDialog(dlg));
+        }
+
         int activeHumanlikes = 0;
         List<float>? activeTankerFills = null;
         for (int i = 0; i < pawns.Count; i++)
@@ -887,9 +1058,20 @@ public static class Patch_CaravanTicksPerMoveUtility_TankMobility
             }
 
             activeTankerFills ??= new List<float>(4);
-            float fillFrac = CaravanProjectionContext.TryGetProjectedFill(pawn.thingIDNumber, out float projected)
-                ? projected
-                : tank.FillFraction;
+            float fillFrac;
+            if (CaravanProjectionContext.TryGetProjectedFill(pawn.thingIDNumber, out float projected))
+            {
+                fillFrac = projected;
+            }
+            else if (supplyProj != null && supplyProj.ProjectedFillFractionByPawnId.TryGetValue(pawn.thingIDNumber, out float supplyProjected))
+            {
+                fillFrac = supplyProjected;
+            }
+            else
+            {
+                fillFrac = tank.FillFraction;
+            }
+
             activeTankerFills.Add(fillFrac);
         }
 
@@ -1089,10 +1271,35 @@ public static class Patch_PrepareCaravan_FindBestCarrier_PreferTanker
             return;
         }
 
-        Thing? carriedOrTarget = __instance.pawn.carryTracker?.CarriedThing ?? __instance.ToHaul;
-        if (carriedOrTarget == null || !LiquidCatalog.IsStorableLiquid(carriedOrTarget.def))
+        Thing? carried = __instance.pawn.carryTracker?.CarriedThing;
+        List<Thing>? unpackedItems = carried == null
+            ? CaravanProjectionContext.TryGetUnpackedCaravanItems(__instance.pawn.inventory)
+            : null;
+
+        if (carried != null)
         {
-            return;
+            if (!LiquidCatalog.IsStorableLiquid(carried.def))
+            {
+                return;
+            }
+        }
+        else
+        {
+            // In HaulInInventory mode, only redirect to a tanker carrier when all unpacked items to offload
+            // are storable liquids (otherwise let vanilla offload mixed non-liquids like Steel/Bedrolls to pack animals).
+            if (unpackedItems == null || unpackedItems.Count == 0)
+            {
+                return;
+            }
+
+            for (int u = 0; u < unpackedItems.Count; u++)
+            {
+                Thing unpacked = unpackedItems[u];
+                if (unpacked == null || unpacked.Destroyed || !LiquidCatalog.IsStorableLiquid(unpacked.def))
+                {
+                    return;
+                }
+            }
         }
 
         Lord? lord = __instance.pawn.GetLord();
@@ -1110,13 +1317,41 @@ public static class Patch_PrepareCaravan_FindBestCarrier_PreferTanker
         for (int i = 0; i < ownedPawns.Count; i++)
         {
             Pawn candidate = ownedPawns[i];
-            if (candidate == null || candidate.Dead || candidate.Downed)
+            if (candidate == null || candidate.Dead || candidate.Downed || candidate.IsBurning() || MassUtility.IsOverEncumbered(candidate))
+            {
+                continue;
+            }
+
+            // Never self-select in HaulInInventory mode (would clear cache and strand items on the gatherer)
+            if (carried == null && candidate == __instance.pawn)
             {
                 continue;
             }
 
             Hediff_HumanTank? tank = TankUtility.TryGetTank(candidate);
-            if (tank == null || !CaravanProjectionContext.CanRouteCaravanItemIntoTank(candidate, tank, carriedOrTarget, allowFoodSiphon))
+            if (tank == null)
+            {
+                continue;
+            }
+
+            bool tankerAcceptsAll = true;
+            if (carried != null)
+            {
+                tankerAcceptsAll = CaravanProjectionContext.CanRouteCaravanItemIntoTank(candidate, tank, carried, allowFoodSiphon);
+            }
+            else if (unpackedItems != null)
+            {
+                for (int u = 0; u < unpackedItems.Count; u++)
+                {
+                    if (!CaravanProjectionContext.CanRouteCaravanItemIntoTank(candidate, tank, unpackedItems[u], allowFoodSiphon))
+                    {
+                        tankerAcceptsAll = false;
+                        break;
+                    }
+                }
+            }
+
+            if (!tankerAcceptsAll)
             {
                 continue;
             }
@@ -1185,9 +1420,39 @@ public static class Patch_PrepareCaravan_GatherItems_ImmediateTankRoute
     }
 }
 
+[HarmonyPatch]
+public static class Patch_CaravanExitMapUtility_ExitJoinScope
+{
+    [HarmonyTargetMethods]
+    public static IEnumerable<MethodBase> TargetMethods()
+    {
+        MethodInfo? exitJoin = AccessTools.Method(typeof(CaravanExitMapUtility), nameof(CaravanExitMapUtility.ExitMapAndJoinOrCreateCaravan));
+        if (exitJoin != null)
+        {
+            yield return exitJoin;
+        }
+    }
+
+    [HarmonyPrefix]
+    public static void Prefix() => CaravanProjectionContext.EnterExitMapJoin();
+
+    [HarmonyFinalizer]
+    public static void Finalizer() => CaravanProjectionContext.ExitExitMapJoin();
+}
+
 [HarmonyPatch(typeof(CaravanMaker), nameof(CaravanMaker.MakeCaravan), typeof(IEnumerable<Pawn>), typeof(Faction), typeof(PlanetTile), typeof(bool))]
 public static class Patch_CaravanMaker_MakeCaravan_FillTanks
 {
+    public static void Prefix()
+    {
+        CaravanProjectionContext.EnterMakeCaravan();
+    }
+
+    public static void Finalizer()
+    {
+        CaravanProjectionContext.ExitMakeCaravan();
+    }
+
     public static void Postfix(Caravan? __result, bool __runOriginal)
     {
         if (!__runOriginal || __result == null)
@@ -1195,7 +1460,8 @@ public static class Patch_CaravanMaker_MakeCaravan_FillTanks
             return;
         }
 
-        if (CaravanProjectionContext.RouteCaravanLiquidsIntoTanks(__result))
+        bool allowFoodSiphon = !__result.autoJoinable && !CaravanProjectionContext.IsInExitMapJoin;
+        if (CaravanProjectionContext.RouteCaravanLiquidsIntoTanks(__result, allowFoodSiphon))
         {
             __result.RecacheInventory();
         }
@@ -1207,12 +1473,15 @@ public static class Patch_Caravan_AddPawn_FillTanks
 {
     public static void Postfix(Caravan __instance, bool __runOriginal)
     {
-        if (!__runOriginal || __instance == null)
+        if (!__runOriginal || __instance == null || CaravanProjectionContext.IsInMakeCaravan)
         {
             return;
         }
 
-        if (CaravanProjectionContext.RouteCaravanLiquidsIntoTanks(__instance))
+        // During staggered map exits (autoJoinable / ExitMapAndJoinOrCreateCaravan), defer food siphoning
+        // so an early-exiting Auto-Feed tanker does not siphon companions' food before remaining pawns exit.
+        bool allowFoodSiphon = !__instance.autoJoinable && !CaravanProjectionContext.IsInExitMapJoin;
+        if (CaravanProjectionContext.RouteCaravanLiquidsIntoTanks(__instance, allowFoodSiphon))
         {
             __instance.RecacheInventory();
         }

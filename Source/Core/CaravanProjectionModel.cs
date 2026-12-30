@@ -74,21 +74,23 @@ public static class CaravanProjectionModel
 
     /// <summary>
     /// Computes the maximum nutritious-liquid nutrition that Auto-Feed tankers may siphon out of shared
-    /// caravan inventories without leaving non-AutoFeed companions short of their proportional share.
+    /// caravan inventories without leaving non-AutoFeed companions short of their proportional share,
+    /// accounting for usable nutrition already stored inside Auto-Feed tanks.
     /// </summary>
     public static float ComputeMaxSiphonableFoodNutrition(
-        float totalAllCaravanFoodNutrition,
+        float totalSharedInventoryFoodNutrition,
         float autoFeedTankersDailyNeed,
-        float otherSharedEatersDailyNeed)
+        float otherSharedEatersDailyNeed,
+        float existingUsableAutoFeedTankNutrition = 0f)
     {
-        if (!float.IsFinite(totalAllCaravanFoodNutrition) || totalAllCaravanFoodNutrition <= 0f)
+        if (!float.IsFinite(totalSharedInventoryFoodNutrition) || totalSharedInventoryFoodNutrition <= 0f)
         {
             return 0f;
         }
 
         if (otherSharedEatersDailyNeed <= 0.0001f)
         {
-            return totalAllCaravanFoodNutrition;
+            return totalSharedInventoryFoodNutrition;
         }
 
         float totalNeed = MathF.Max(0f, autoFeedTankersDailyNeed) + otherSharedEatersDailyNeed;
@@ -97,8 +99,14 @@ public static class CaravanProjectionModel
             return 0f;
         }
 
-        float companionReserve = totalAllCaravanFoodNutrition * (otherSharedEatersDailyNeed / totalNeed);
-        return MathF.Max(0f, totalAllCaravanFoodNutrition - companionReserve);
+        float existingTankNut = float.IsFinite(existingUsableAutoFeedTankNutrition) && existingUsableAutoFeedTankNutrition > 0f
+            ? existingUsableAutoFeedTankNutrition
+            : 0f;
+        float combinedFoodPool = totalSharedInventoryFoodNutrition + existingTankNut;
+        float companionReserve = MathF.Min(
+            totalSharedInventoryFoodNutrition,
+            combinedFoodPool * (otherSharedEatersDailyNeed / totalNeed));
+        return MathF.Max(0f, totalSharedInventoryFoodNutrition - companionReserve);
     }
 
     public static CaravanProjectionResult Simulate(
@@ -172,12 +180,22 @@ public static class CaravanProjectionModel
             }
         }
 
+        float existingUsableAutoFeedTotal = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            if (tankers[i].HasAutoFeed && tankers[i].EatsFood)
+            {
+                existingUsableAutoFeedTotal += ComputeUsableNutritionBeforeRot(batches[i], tankers[i].BaseDailyNutritionNeed);
+            }
+        }
+
         float totalAllFoodNutrition = MathF.Max(0f, nonLiquidCaravanFoodNutrition) + totalLiquidFoodNutrition;
         float combinedOtherEatersDaily = MathF.Max(0f, otherSharedEatersDailyNutrition) + nonAutoFeedTankerDailyTotal;
         float remainingSiphonableFoodNut = ComputeMaxSiphonableFoodNutrition(
             totalAllFoodNutrition,
             autoFeedDailyTotal,
-            combinedOtherEatersDaily);
+            combinedOtherEatersDaily,
+            existingUsableAutoFeedTotal);
 
         float totalAllocatedLiters = 0f;
         float projectedFoodRemovedFromShared = 0f;
