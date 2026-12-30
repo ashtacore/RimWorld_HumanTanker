@@ -18,6 +18,20 @@ namespace HumanTanker.Jobs;
 public sealed class JobDriver_FeedFromTanker : JobDriver
 {
     private const int DefaultBaseIngestTicks = 200;
+    private bool _isEngaged;
+
+    public override void ExposeData()
+    {
+        base.ExposeData();
+        Scribe_Values.Look(ref _isEngaged, "ht_isEngaged", false);
+
+        if (Scribe.mode == LoadSaveMode.PostLoadInit
+            && pawn != null
+            && TargetA.Thing is Pawn tanker)
+        {
+            TankUtility.TryGetTank(tanker)?.ReclaimFeederPortOnLoad(pawn.thingIDNumber, _isEngaged);
+        }
+    }
 
     public override bool TryMakePreToilReservations(bool errorOnFailed)
     {
@@ -34,6 +48,7 @@ public sealed class JobDriver_FeedFromTanker : JobDriver
     {
         AddFinishAction(_ =>
         {
+            _isEngaged = false;
             if (TargetA.Thing is Pawn tanker)
             {
                 TankUtility.TryGetTank(tanker)?.ReleaseFeederPort(pawn.thingIDNumber);
@@ -41,7 +56,7 @@ public sealed class JobDriver_FeedFromTanker : JobDriver
         });
 
         this.FailOnDespawnedOrNull(TargetIndex.A);
-        this.FailOn(() => IsTankerUnavailable(checkDistance: false));
+        this.FailOn(IsTankerUnavailableTick);
 
         Toil gotoTanker = Toils_Goto.GotoThing(TargetIndex.A, PathEndMode.Touch);
 
@@ -49,18 +64,29 @@ public sealed class JobDriver_FeedFromTanker : JobDriver
         waitFeed.defaultCompleteMode = ToilCompleteMode.Delay;
         waitFeed.defaultDuration = DirectTankFeedRules.ComputeDirectFeedDurationTicks(DefaultBaseIngestTicks);
         waitFeed.FailOnCannotTouch(TargetIndex.A, PathEndMode.Touch);
-        waitFeed.FailOn(() => IsTankerUnavailable(checkDistance: true));
+        waitFeed.AddFinishAction(() =>
+        {
+            _isEngaged = false;
+            if (TargetA.Thing is Pawn tanker)
+            {
+                TankUtility.TryGetTank(tanker)?.UnmarkFeederEngaged(pawn.thingIDNumber);
+            }
+        });
         waitFeed.initAction = () =>
         {
             Pawn? tanker = TargetA.Thing as Pawn;
             Hediff_HumanTank? tank = TankUtility.TryGetTank(tanker);
-            Thing? sample = tank?.FindEdibleNutritiousSampleFor(pawn, pawn);
+            Need_Food? food = pawn.needs?.food;
+            bool careTitle = !job.playerForced && food != null && food.CurCategory < HungerCategory.Starving;
+            Thing? sample = tank?.FindEdibleNutritiousSampleFor(pawn, pawn, careTitle);
             if (tanker == null || tank == null || sample == null || !tank.TryClaimFeederPort(pawn))
             {
                 EndJobWith(JobCondition.Incompletable);
                 return;
             }
 
+            _isEngaged = true;
+            tank.MarkFeederEngaged(pawn.thingIDNumber);
             job.thingDefToCarry = sample.def;
             int vanillaTicks = sample.def.ingestible?.baseIngestTicks ?? DefaultBaseIngestTicks;
             int duration = DirectTankFeedRules.ComputeDirectFeedDurationTicks(vanillaTicks);
@@ -69,22 +95,9 @@ public sealed class JobDriver_FeedFromTanker : JobDriver
         };
         waitFeed.tickAction = () =>
         {
-            if (TargetA.Thing is not Pawn tanker)
+            if (TargetA.Thing is Pawn tanker)
             {
-                return;
-            }
-
-            pawn.rotationTracker.FaceTarget(tanker);
-            Hediff_HumanTank? tank = TankUtility.TryGetTank(tanker);
-            if (tank != null && DirectTankFeedRules.ShouldHoldTankerStationary(
-                    activeExternalFeederCount: tank.ActiveExternalFeederCount,
-                    tankerDead: tanker.Dead,
-                    tankerDrafted: tanker.Drafted,
-                    tankerDowned: tanker.Downed,
-                    tankerInMentalState: tanker.InMentalState,
-                    tankerInEmergencyJob: IsEmergencyJob(tanker.CurJobDef)))
-            {
-                tanker.pather?.StopDead();
+                pawn.rotationTracker.FaceTarget(tanker);
             }
         };
         waitFeed.WithProgressBarToilDelay(TargetIndex.A);
@@ -93,7 +106,7 @@ public sealed class JobDriver_FeedFromTanker : JobDriver
         applyFeed.defaultCompleteMode = ToilCompleteMode.Instant;
         applyFeed.initAction = () =>
         {
-            if (IsTankerUnavailable(checkDistance: true))
+            if (IsTankerUnavailableTick())
             {
                 EndJobWith(JobCondition.Incompletable);
                 return;
@@ -107,13 +120,20 @@ public sealed class JobDriver_FeedFromTanker : JobDriver
                 return;
             }
 
+            if ((pawn.Position - tanker.Position).LengthHorizontalSquared > HoseVisualModel.DefaultMaxHoseReachSquared)
+            {
+                EndJobWith(JobCondition.Incompletable);
+                return;
+            }
+
             float wanted = MathF.Max(0f, food.MaxLevel - food.CurLevel);
             if (wanted <= 0.01f)
             {
                 return;
             }
 
-            tank.TryConsumeDirectFeedFor(pawn, pawn, wanted);
+            bool careTitle = !job.playerForced && food.CurCategory < HungerCategory.Starving;
+            tank.TryConsumeDirectFeedFor(pawn, pawn, wanted, careTitle);
         };
 
         yield return gotoTanker;
@@ -121,7 +141,7 @@ public sealed class JobDriver_FeedFromTanker : JobDriver
         yield return applyFeed;
     }
 
-    private bool IsTankerUnavailable(bool checkDistance)
+    private bool IsTankerUnavailableTick()
     {
         if (TargetA.Thing is not Pawn tanker || pawn.needs?.food == null)
         {
@@ -144,14 +164,9 @@ public sealed class JobDriver_FeedFromTanker : JobDriver
             tankerHostileToActor: tanker.HostileTo(pawn),
             tankerInAggroMentalState: tanker.InAggroMentalState,
             tankerPrisonBreaking: PrisonBreakUtility.IsPrisonBreaking(tanker),
-            tankerActivelyMoving: false, // Moving tankers fail via distance/FailOnCannotTouch during waitFeed
+            tankerActivelyMoving: false, // Moving tankers fail via FailOnCannotTouch during waitFeed
             hasTank: tank != null);
         if (!usable || tank == null)
-        {
-            return true;
-        }
-
-        if (checkDistance && (pawn.Position - tanker.Position).LengthHorizontalSquared > HoseVisualModel.DefaultMaxHoseReachSquared)
         {
             return true;
         }
@@ -161,7 +176,10 @@ public sealed class JobDriver_FeedFromTanker : JobDriver
             return true;
         }
 
-        return tank.FindEdibleNutritiousSampleFor(pawn, pawn) == null;
+        // O(1)/lightweight per-tick fluid presence check; full GetStatValue/WillEat runs at job creation, waitFeed.initAction, and applyFeed.
+        return job.thingDefToCarry != null
+            ? tank.CountStored(job.thingDefToCarry) <= 0
+            : tank.StoredLiters <= 0f;
     }
 
     internal static bool IsEmergencyJob(JobDef? jobDef)
@@ -198,7 +216,7 @@ public sealed class JobDriver_FeedOtherFromTank : JobDriver
     protected override IEnumerable<Toil> MakeNewToils()
     {
         this.FailOnDespawnedOrNull(TargetIndex.A);
-        this.FailOn(IsFeedTargetInvalid);
+        this.FailOn(() => IsFeedTargetInvalid(checkEdibleSample: false));
 
         Toil gotoTarget = Toils_Goto.GotoThing(TargetIndex.A, PathEndMode.Touch);
 
@@ -210,7 +228,8 @@ public sealed class JobDriver_FeedOtherFromTank : JobDriver
         {
             Pawn? patient = TargetA.Thing as Pawn;
             Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
-            Thing? sample = patient != null ? tank?.FindEdibleNutritiousSampleFor(patient, pawn) : null;
+            bool careTitle = !job.playerForced && patient?.needs?.food != null && patient.needs.food.CurCategory < HungerCategory.Starving;
+            Thing? sample = patient != null ? tank?.FindEdibleNutritiousSampleFor(patient, pawn, careTitle) : null;
             if (patient == null || tank == null || sample == null)
             {
                 EndJobWith(JobCondition.Incompletable);
@@ -229,7 +248,7 @@ public sealed class JobDriver_FeedOtherFromTank : JobDriver
         applyFeed.defaultCompleteMode = ToilCompleteMode.Instant;
         applyFeed.initAction = () =>
         {
-            if (IsFeedTargetInvalid())
+            if (IsFeedTargetInvalid(checkEdibleSample: true))
             {
                 EndJobWith(JobCondition.Incompletable);
                 return;
@@ -249,7 +268,8 @@ public sealed class JobDriver_FeedOtherFromTank : JobDriver
                 return;
             }
 
-            tank.TryConsumeDirectFeedFor(patient, pawn, wanted);
+            bool careTitle = !job.playerForced && food.CurCategory < HungerCategory.Starving;
+            tank.TryConsumeDirectFeedFor(patient, pawn, wanted, careTitle);
         };
 
         yield return gotoTarget;
@@ -257,9 +277,24 @@ public sealed class JobDriver_FeedOtherFromTank : JobDriver
         yield return applyFeed;
     }
 
-    private bool IsFeedTargetInvalid()
+    private bool IsFeedTargetInvalid(bool checkEdibleSample)
     {
         if (TargetA.Thing is not Pawn target)
+        {
+            return true;
+        }
+
+        if (!job.playerForced && target.IsForbidden(pawn))
+        {
+            return true;
+        }
+
+        if (target.InAggroMentalState || PrisonBreakUtility.IsPrisonBreaking(target))
+        {
+            return true;
+        }
+
+        if (!FeedPatientUtility.ShouldBeFed(target) && !WardenFeedUtility.ShouldBeFed(target))
         {
             return true;
         }
@@ -267,7 +302,23 @@ public sealed class JobDriver_FeedOtherFromTank : JobDriver
         Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
         Need_Food? food = target.needs?.food;
         bool needsFood = food != null && (job.playerForced ? food.CurLevelPercentage < 0.99f : food.CurLevelPercentage < 0.95f);
-        bool hasFood = tank != null && tank.FindEdibleNutritiousSampleFor(target, pawn) != null;
+
+        bool hasFood;
+        if (tank == null)
+        {
+            hasFood = false;
+        }
+        else if (checkEdibleSample)
+        {
+            bool careTitle = !job.playerForced && food != null && food.CurCategory < HungerCategory.Starving;
+            hasFood = tank.FindEdibleNutritiousSampleFor(target, pawn, careTitle) != null;
+        }
+        else
+        {
+            hasFood = job.thingDefToCarry != null
+                ? tank.CountStored(job.thingDefToCarry) > 0
+                : tank.StoredLiters > 0f;
+        }
 
         return !DirectTankFeedRules.CanDirectFeedTargetFromTank(
             samePawn: target == pawn,
@@ -370,25 +421,45 @@ public sealed class JobDriver_RefuelFromVat : JobDriver
                 return;
             }
 
-            if (!vatTank.TryExtractLiquid(fuelDef, toExtract, out Thing? extracted) || extracted == null)
+            int remaining = toExtract;
+            int totalTaken = 0;
+            while (remaining > 0)
             {
-                EndJobWith(JobCondition.Incompletable);
-                return;
-            }
-
-            int extractedCount = extracted.stackCount;
-            int taken = pawn.carryTracker.TryStartCarry(extracted, extractedCount);
-            if (taken < extractedCount && !extracted.Destroyed && extracted.stackCount > 0 && extracted.holdingOwner == null)
-            {
-                vatTank.TryAddLiquid(extracted);
-                if (!extracted.Destroyed && !extracted.Spawned && extracted.stackCount > 0 && extracted.holdingOwner == null && pawn.Map != null)
+                if (!vatTank.TryExtractLiquid(fuelDef, remaining, out Thing? extracted) || extracted == null)
                 {
-                    GenPlace.TryPlaceThing(extracted, vatPawn.Position, pawn.Map, ThingPlaceMode.Near);
+                    break;
+                }
+
+                int extractedCount = extracted.stackCount;
+                int taken = pawn.carryTracker.TryStartCarry(extracted, extractedCount);
+                totalTaken += taken;
+                remaining -= taken;
+
+                if (taken < extractedCount && !extracted.Destroyed && extracted.stackCount > 0 && extracted.holdingOwner == null)
+                {
+                    vatTank.TryAddLiquid(extracted);
+                    if (!extracted.Destroyed && !extracted.Spawned && extracted.stackCount > 0 && extracted.holdingOwner == null && pawn.Map != null)
+                    {
+                        GenPlace.TryPlaceThing(extracted, vatPawn.Position, pawn.Map, ThingPlaceMode.Near);
+                    }
+
+                    break;
                 }
             }
 
-            if (taken <= 0 || pawn.carryTracker.CarriedThing == null)
+            Thing? carried = pawn.carryTracker.CarriedThing;
+            if (totalTaken <= 0 || carried == null || (comp.Props.atomicFueling && carried.stackCount < needed))
             {
+                if (carried != null && !carried.Destroyed && carried.stackCount > 0)
+                {
+                    pawn.carryTracker.innerContainer.Remove(carried);
+                    vatTank.TryAddLiquid(carried);
+                    if (!carried.Destroyed && !carried.Spawned && carried.stackCount > 0 && carried.holdingOwner == null && pawn.Map != null)
+                    {
+                        GenPlace.TryPlaceThing(carried, vatPawn.Position, pawn.Map, ThingPlaceMode.Near);
+                    }
+                }
+
                 EndJobWith(JobCondition.Incompletable);
             }
         };

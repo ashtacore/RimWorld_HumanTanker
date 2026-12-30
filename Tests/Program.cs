@@ -1099,10 +1099,23 @@ internal static class Program
         AssertEqual(true, fastMeal < 200 && fastMeal >= DirectTankFeedRules.MinDirectFeedTicks, "Pressurized direct feed is strictly faster than vanilla 200 ticks");
         AssertEqual(80, fastMeal, "200 ticks / 2.5x = 80 ticks (~1.3s)");
 
-        // Stationary hold never interferes with drafted or emergency jobs
-        AssertEqual(true, DirectTankFeedRules.ShouldHoldTankerStationary(1, false, tankerDrafted: false, false, false, tankerInEmergencyJob: false), "Holds idle/working tanker stationary during active feed");
-        AssertEqual(false, DirectTankFeedRules.ShouldHoldTankerStationary(1, false, tankerDrafted: true, false, false, false), "Never holds drafted tanker");
-        AssertEqual(false, DirectTankFeedRules.ShouldHoldTankerStationary(1, false, false, false, false, tankerInEmergencyJob: true), "Never holds tanker in emergency job");
+        // Stationary hold never interferes with drafted, emergency, or player-forced jobs
+        AssertEqual(true, DirectTankFeedRules.ShouldHoldTankerStationary(1, false, tankerDrafted: false, false, false, tankerInEmergencyJob: false, tankerInPlayerForcedJob: false), "Holds idle/working tanker stationary during active feed");
+        AssertEqual(false, DirectTankFeedRules.ShouldHoldTankerStationary(1, false, tankerDrafted: true, false, false, false, false), "Never holds drafted tanker");
+        AssertEqual(false, DirectTankFeedRules.ShouldHoldTankerStationary(1, false, false, false, false, tankerInEmergencyJob: true, false), "Never holds tanker in emergency job");
+        AssertEqual(false, DirectTankFeedRules.ShouldHoldTankerStationary(1, false, false, false, false, false, tankerInPlayerForcedJob: true), "Never holds tanker executing a player-forced order");
+
+        // Standard (non-Multi-Feeder) tanker briefly defers new ordinary work while an external feeder is actively plugged in
+        AssertEqual(true, DirectTankFeedRules.ShouldDeferNewJobForActiveStandardFeeder(hasMultiFeeder: false, engagedExternalFeederCount: 1, false, false, false, false, false, false, false), "Standard tanker defers ordinary work while external feeder is actively engaged");
+        AssertEqual(false, DirectTankFeedRules.ShouldDeferNewJobForActiveStandardFeeder(hasMultiFeeder: true, engagedExternalFeederCount: 2, false, false, false, false, false, false, false), "Multi-Feeder tanker never defers work (can milk while 2 pawns feed)");
+        AssertEqual(false, DirectTankFeedRules.ShouldDeferNewJobForActiveStandardFeeder(false, 1, false, false, false, false, nextJobIsEmergency: true, false, false), "Never defers emergency job");
+        AssertEqual(false, DirectTankFeedRules.ShouldDeferNewJobForActiveStandardFeeder(false, 1, false, false, false, false, false, nextJobIsPlayerForced: true, false), "Never defers player-forced job");
+        AssertEqual(false, DirectTankFeedRules.ShouldDeferNewJobForActiveStandardFeeder(false, 1, false, false, false, false, false, false, nextJobIsIdleWait: true), "Does not replace idle wait with another wait");
+
+        // FoodOptimality preference: prefers nearby equivalent-quality tanker (+15 bonus) without overriding Fine/Lavish meals
+        AssertEqual(true, DirectTankFeedRules.ShouldPreferTankerOverVanillaFood(tankerFoodOptimality: 100f, vanillaFoodOptimality: 110f), "Pressurized +15 bonus prefers equivalent-quality liquid in nearby tanker");
+        AssertEqual(false, DirectTankFeedRules.ShouldPreferTankerOverVanillaFood(tankerFoodOptimality: 100f, vanillaFoodOptimality: 160f), "Does not override Fine/Lavish meal with Nutrient Paste or raw Milk");
+        AssertEqual(false, DirectTankFeedRules.ShouldPreferTankerOverVanillaFood(float.NaN, 100f), "Rejects non-finite optimality");
 
         // Tanker directly feeding patient/prisoner
         AssertEqual(true, DirectTankFeedRules.CanDirectFeedTargetFromTank(false, true, true, false, false, false, true, true), "Tanker can directly feed hungry patient");

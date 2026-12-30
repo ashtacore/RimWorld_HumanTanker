@@ -35,6 +35,16 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
     // In-memory registry of external feeder pawn IDs currently claiming a port on this tank
     private readonly HashSet<int> _activeExternalFeederIds = new();
 
+    // Subset of external feeders currently adjacent and actively drawing via hose (waitFeed toil)
+    private readonly HashSet<int> _engagedExternalFeederIds = new();
+    private int _lastExternalFeederPruneTick = -9999;
+    private const int ExternalFeederPruneIntervalTicks = 30;
+
+    // Fast O(1) static index of tanker pawn IDs with at least one engaged external feeder,
+    // allowing Pawn_PathFollower.PatherTick and Pawn_JobTracker.DetermineNextJob hooks to bail out in 1 branch.
+    private static readonly HashSet<int> EngagedTankerPawnIds = new();
+    private static Game? _engagedRegistryGame;
+
     public Hediff_HumanTank()
     {
         _chamberA = new ThingOwner<Thing>(this);
@@ -190,12 +200,52 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
         set => _hasMultiFeeder = value;
     }
 
+    private static void EnsureEngagedRegistryGame()
+    {
+        Game? current = Current.Game;
+        if (!ReferenceEquals(_engagedRegistryGame, current))
+        {
+            EngagedTankerPawnIds.Clear();
+            _engagedRegistryGame = current;
+        }
+    }
+
+    public static bool HasAnyEngagedExternalFeeders
+    {
+        get
+        {
+            EnsureEngagedRegistryGame();
+            return EngagedTankerPawnIds.Count > 0;
+        }
+    }
+
+    public static bool IsTankerPawnEngaged(int tankerPawnId)
+    {
+        EnsureEngagedRegistryGame();
+        return EngagedTankerPawnIds.Contains(tankerPawnId);
+    }
+
+    public static void ClearTankerEngaged(int tankerPawnId)
+    {
+        EnsureEngagedRegistryGame();
+        EngagedTankerPawnIds.Remove(tankerPawnId);
+    }
+
     public int ActiveExternalFeederCount
     {
         get
         {
-            PruneStaleExternalFeeders();
+            PruneStaleExternalFeeders(force: false);
             return _activeExternalFeederIds.Count;
+        }
+    }
+
+    public int EngagedExternalFeederCount
+    {
+        get
+        {
+            PruneStaleExternalFeeders(force: false);
+            return _engagedExternalFeederIds.Count;
         }
     }
 
@@ -214,14 +264,14 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
             && cur != JobDefOf.Wait_MaintainPosture;
     }
 
-    public bool CanAcceptExternalFeeder(Pawn? feeder)
+    public bool CanAcceptExternalFeeder(Pawn? feeder, bool forcePrune = false)
     {
         if (feeder == null || pawn == null || feeder == pawn)
         {
             return false;
         }
 
-        PruneStaleExternalFeeders();
+        PruneStaleExternalFeeders(force: forcePrune);
         bool alreadyClaimed = _activeExternalFeederIds.Contains(feeder.thingIDNumber);
         return DirectTankFeedRules.CanClaimFeederPort(
             hasMultiFeeder: _hasMultiFeeder,
@@ -232,7 +282,7 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
 
     public bool TryClaimFeederPort(Pawn? feeder)
     {
-        if (!CanAcceptExternalFeeder(feeder) || feeder == null)
+        if (!CanAcceptExternalFeeder(feeder, forcePrune: true) || feeder == null)
         {
             return false;
         }
@@ -241,22 +291,78 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
         return true;
     }
 
+    public void MarkFeederEngaged(int feederPawnId)
+    {
+        _activeExternalFeederIds.Add(feederPawnId);
+        _engagedExternalFeederIds.Add(feederPawnId);
+        if (pawn != null)
+        {
+            EnsureEngagedRegistryGame();
+            EngagedTankerPawnIds.Add(pawn.thingIDNumber);
+        }
+    }
+
+    public void UnmarkFeederEngaged(int feederPawnId)
+    {
+        _engagedExternalFeederIds.Remove(feederPawnId);
+        SyncEngagedTankerRegistry();
+    }
+
+    public void ReclaimFeederPortOnLoad(int feederPawnId, bool engaged)
+    {
+        _activeExternalFeederIds.Add(feederPawnId);
+        if (engaged)
+        {
+            MarkFeederEngaged(feederPawnId);
+        }
+    }
+
     public void ReleaseFeederPort(int feederPawnId)
     {
         _activeExternalFeederIds.Remove(feederPawnId);
+        _engagedExternalFeederIds.Remove(feederPawnId);
+        SyncEngagedTankerRegistry();
     }
 
-    private void PruneStaleExternalFeeders()
+    private void SyncEngagedTankerRegistry()
     {
-        if (_activeExternalFeederIds.Count == 0)
+        if (pawn == null)
         {
             return;
         }
+
+        EnsureEngagedRegistryGame();
+        if (_engagedExternalFeederIds.Count > 0)
+        {
+            EngagedTankerPawnIds.Add(pawn.thingIDNumber);
+        }
+        else
+        {
+            EngagedTankerPawnIds.Remove(pawn.thingIDNumber);
+        }
+    }
+
+    private void PruneStaleExternalFeeders(bool force)
+    {
+        if (_activeExternalFeederIds.Count == 0 && _engagedExternalFeederIds.Count == 0)
+        {
+            return;
+        }
+
+        int nowTick = Find.TickManager?.TicksGame ?? 0;
+        if (!force && Find.TickManager != null && nowTick - _lastExternalFeederPruneTick < ExternalFeederPruneIntervalTicks && nowTick >= _lastExternalFeederPruneTick)
+        {
+            return;
+        }
+
+        _lastExternalFeederPruneTick = nowTick;
 
         Map? map = pawn?.MapHeld;
         if (map == null)
         {
             _activeExternalFeederIds.Clear();
+            _engagedExternalFeederIds.Clear();
+            SyncEngagedTankerRegistry();
             return;
         }
 
@@ -292,43 +398,69 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
             for (int i = 0; i < stale.Count; i++)
             {
                 _activeExternalFeederIds.Remove(stale[i]);
+                _engagedExternalFeederIds.Remove(stale[i]);
             }
         }
+
+        SyncEngagedTankerRegistry();
     }
 
-    public Thing? FindEdibleNutritiousSampleFor(Pawn eater, Pawn? getter)
+    public Thing? FindEdibleNutritiousSampleFor(Pawn eater, Pawn? getter, bool careIfNotAcceptableForTitle = false)
     {
         if (eater == null || eater.Dead)
         {
             return null;
         }
 
-        Thing? found = FindEdibleInChamber(_chamberA, eater, getter);
-        if (found != null)
+        Thing? best = null;
+        float bestOptimality = float.NegativeInfinity;
+        FindBestEdibleInChamber(_chamberA, eater, getter, careIfNotAcceptableForTitle, ref best, ref bestOptimality);
+        if (IsDualTank)
         {
-            return found;
+            FindBestEdibleInChamber(_chamberB, eater, getter, careIfNotAcceptableForTitle, ref best, ref bestOptimality);
         }
 
-        return IsDualTank ? FindEdibleInChamber(_chamberB, eater, getter) : null;
+        return best;
     }
 
-    public float TryConsumeDirectFeedFor(Pawn eater, Pawn? getter, float nutritionWanted)
+    public float TryConsumeDirectFeedFor(Pawn eater, Pawn? getter, float nutritionWanted, bool careIfNotAcceptableForTitle = false)
     {
         if (eater?.needs?.food == null || eater.Dead || nutritionWanted <= 0f)
         {
             return 0f;
         }
 
-        float gained = ConsumeDirectFeedFromChamber(_chamberA, eater, getter, nutritionWanted);
-        if (IsDualTank && gained < nutritionWanted - 0.01f)
+        float gained = 0f;
+        // Prefer consuming from whichever chamber holds the highest-optimality edible food first.
+        Thing? bestFirst = FindEdibleNutritiousSampleFor(eater, getter, careIfNotAcceptableForTitle);
+        bool preferBFirst = IsDualTank && bestFirst != null && _chamberB.Contains(bestFirst);
+        if (preferBFirst)
         {
-            gained += ConsumeDirectFeedFromChamber(_chamberB, eater, getter, nutritionWanted - gained);
+            gained += ConsumeDirectFeedFromChamber(_chamberB, eater, getter, nutritionWanted, careIfNotAcceptableForTitle);
+            if (gained < nutritionWanted - 0.01f)
+            {
+                gained += ConsumeDirectFeedFromChamber(_chamberA, eater, getter, nutritionWanted - gained, careIfNotAcceptableForTitle);
+            }
+        }
+        else
+        {
+            gained += ConsumeDirectFeedFromChamber(_chamberA, eater, getter, nutritionWanted, careIfNotAcceptableForTitle);
+            if (IsDualTank && gained < nutritionWanted - 0.01f)
+            {
+                gained += ConsumeDirectFeedFromChamber(_chamberB, eater, getter, nutritionWanted - gained, careIfNotAcceptableForTitle);
+            }
         }
 
         return gained;
     }
 
-    private static Thing? FindEdibleInChamber(ThingOwner<Thing> chamber, Pawn eater, Pawn? getter)
+    private static void FindBestEdibleInChamber(
+        ThingOwner<Thing> chamber,
+        Pawn eater,
+        Pawn? getter,
+        bool careIfNotAcceptableForTitle,
+        ref Thing? best,
+        ref float bestOptimality)
     {
         for (int i = chamber.Count - 1; i >= 0; i--)
         {
@@ -341,9 +473,9 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
             bool isHemogen = string.Equals(thing.def.defName, "HemogenPack", StringComparison.Ordinal);
             bool isNeverForNutrition = thing.def.ingestible.preferability == FoodPreferability.NeverForNutrition;
             float unitNutrition = thing.GetStatValue(StatDefOf.Nutrition);
-            bool willEat = FoodUtility.WillEat(eater, thing, getter, careIfNotAcceptableForTitle: false);
+            bool willEat = FoodUtility.WillEat(eater, thing, getter, careIfNotAcceptableForTitle: careIfNotAcceptableForTitle);
 
-            if (TankAttachmentLogic.IsEligibleForAutoFeedFood(
+            if (!TankAttachmentLogic.IsEligibleForAutoFeedFood(
                     thing.IngestibleNow,
                     thing.def.IsDrug,
                     isNeverForNutrition,
@@ -351,14 +483,24 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
                     unitNutrition,
                     willEat))
             {
-                return thing;
+                continue;
+            }
+
+            float opt = FoodUtility.FoodOptimality(eater, thing, thing.def, dist: 0f, takingToInventory: false);
+            if (best == null || opt > bestOptimality)
+            {
+                best = thing;
+                bestOptimality = opt;
             }
         }
-
-        return null;
     }
 
-    private static float ConsumeDirectFeedFromChamber(ThingOwner<Thing> chamber, Pawn eater, Pawn? getter, float nutritionWanted)
+    private static float ConsumeDirectFeedFromChamber(
+        ThingOwner<Thing> chamber,
+        Pawn eater,
+        Pawn? getter,
+        float nutritionWanted,
+        bool careIfNotAcceptableForTitle)
     {
         if (eater.needs?.food == null || nutritionWanted <= 0f)
         {
@@ -377,7 +519,7 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
             bool isHemogen = string.Equals(thing.def.defName, "HemogenPack", StringComparison.Ordinal);
             bool isNeverForNutrition = thing.def.ingestible.preferability == FoodPreferability.NeverForNutrition;
             float unitNutrition = thing.GetStatValue(StatDefOf.Nutrition);
-            bool willEat = FoodUtility.WillEat(eater, thing, getter, careIfNotAcceptableForTitle: false);
+            bool willEat = FoodUtility.WillEat(eater, thing, getter, careIfNotAcceptableForTitle: careIfNotAcceptableForTitle);
 
             if (!TankAttachmentLogic.IsEligibleForAutoFeedFood(
                     thing.IngestibleNow,
@@ -395,6 +537,7 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
             if (gained > 0f)
             {
                 eater.needs.food.CurLevel = MathF.Min(eater.needs.food.MaxLevel, eater.needs.food.CurLevel + gained);
+                eater.records?.AddTo(RecordDefOf.NutritionEaten, gained);
                 gainedTotal += gained;
             }
 
@@ -907,6 +1050,10 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
 
     public override void PostRemoved()
     {
+        _activeExternalFeederIds.Clear();
+        _engagedExternalFeederIds.Clear();
+        SyncEngagedTankerRegistry();
+
         base.PostRemoved();
         if (!_deferDrainOnRemoval)
         {

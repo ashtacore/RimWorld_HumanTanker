@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using HarmonyLib;
 using HumanTanker.Core;
 using HumanTanker.Implants;
@@ -178,6 +179,7 @@ public static class Patch_RefuelWorkGiverUtility_CanRefuel
 
         if (CanRefuelFromTank(pawn, t, forced) || FindFuelVatForRefuel(pawn, t, forced) != null)
         {
+            JobFailReason.Clear();
             __result = true;
         }
     }
@@ -185,7 +187,7 @@ public static class Patch_RefuelWorkGiverUtility_CanRefuel
     internal static bool IsRefuelableReadyForActor(Pawn pawn, Thing t, bool forced, out CompRefuelable? comp)
     {
         comp = t.TryGetComp<CompRefuelable>();
-        if (comp == null || comp.IsFull || t.Fogged() || t.IsForbidden(pawn))
+        if (comp == null || comp.IsFull || t.Fogged() || t.IsBurning() || t.IsForbidden(pawn))
         {
             return false;
         }
@@ -307,7 +309,8 @@ public static class Patch_RefuelWorkGiverUtility_CanRefuel
             }
 
             int stored = tank.CountStored(fuelDef);
-            if (stored <= 0 || (comp.Props.atomicFueling && stored < needed))
+            int carryCap = worker.carryTracker.AvailableStackSpace(fuelDef);
+            if (stored <= 0 || carryCap <= 0 || (comp.Props.atomicFueling && (stored < needed || carryCap < needed)))
             {
                 continue;
             }
@@ -333,6 +336,31 @@ public static class Patch_RefuelWorkGiverUtility_CanRefuel
     typeof(Pawn), typeof(Thing), typeof(bool), typeof(JobDef), typeof(JobDef))]
 public static class Patch_RefuelWorkGiverUtility_RefuelJob
 {
+    private static readonly Func<Pawn, Thing, Thing?>? FindBestFuelDelegate = CreateFindBestFuelDelegate();
+    private static readonly Func<Pawn, Thing, List<Thing>?>? FindAllFuelDelegate = CreateFindAllFuelDelegate();
+
+    private static Func<Pawn, Thing, Thing?>? CreateFindBestFuelDelegate()
+    {
+        MethodInfo? method = AccessTools.Method(
+            typeof(RefuelWorkGiverUtility),
+            "FindBestFuel",
+            new[] { typeof(Pawn), typeof(Thing) });
+        return method != null
+            ? AccessTools.MethodDelegate<Func<Pawn, Thing, Thing?>>(method)
+            : null;
+    }
+
+    private static Func<Pawn, Thing, List<Thing>?>? CreateFindAllFuelDelegate()
+    {
+        MethodInfo? method = AccessTools.Method(
+            typeof(RefuelWorkGiverUtility),
+            "FindAllFuel",
+            new[] { typeof(Pawn), typeof(Thing) });
+        return method != null
+            ? AccessTools.MethodDelegate<Func<Pawn, Thing, List<Thing>?>>(method)
+            : null;
+    }
+
     public static bool Prefix(Pawn pawn, Thing t, bool forced, ref Job? __result)
     {
         if (pawn == null || t == null)
@@ -346,20 +374,48 @@ public static class Patch_RefuelWorkGiverUtility_RefuelJob
             return false;
         }
 
-        return true;
-    }
-
-    public static void Postfix(Pawn pawn, Thing t, bool forced, ref Job? __result, bool __runOriginal)
-    {
-        if (!__runOriginal || __result != null || pawn == null || t == null)
+        CompRefuelable? comp = t.TryGetComp<CompRefuelable>();
+        if (comp == null)
         {
-            return;
+            return true;
+        }
+
+        bool vanillaHasFuel;
+        if (comp.Props.atomicFueling)
+        {
+            if (FindAllFuelDelegate == null)
+            {
+                return true;
+            }
+
+            List<Thing>? allFuel = FindAllFuelDelegate(pawn, t);
+            vanillaHasFuel = allFuel != null && allFuel.Count > 0;
+        }
+        else
+        {
+            if (FindBestFuelDelegate == null)
+            {
+                return true;
+            }
+
+            Thing? bestFuel = FindBestFuelDelegate(pawn, t);
+            vanillaHasFuel = bestFuel != null;
+        }
+
+        if (vanillaHasFuel)
+        {
+            return true;
         }
 
         Pawn? fuelVat = Patch_RefuelWorkGiverUtility_CanRefuel.FindFuelVatForRefuel(pawn, t, forced);
         if (fuelVat != null)
         {
             __result = JobMaker.MakeJob(HumanTankerJobDefOf.HumanTanker_RefuelFromVat, t, fuelVat);
+            return false;
         }
+
+        // Prevent vanilla RefuelJob from throwing ArgumentNullException on atomicFueling or emitting a broken null-target Refuel job.
+        __result = null;
+        return false;
     }
 }

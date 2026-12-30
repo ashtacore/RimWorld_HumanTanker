@@ -17,6 +17,13 @@ public static class DirectTankFeedRules
     public const int MaxDirectFeedTicks = 240;
 
     /// <summary>
+    /// Modest optimality bonus granted to pressurized direct-tank feeding over loose food of equal
+    /// quality/preferability, reflecting faster ingestion without overriding Fine/Lavish meals or
+    /// causing disliked/taboo/title-violating food substitutions.
+    /// </summary>
+    public const float PressurizedFeedOptimalityBonus = 15f;
+
+    /// <summary>
     /// Computes how many external pawns may simultaneously feed directly from a tanker pawn.
     /// - Standard tank: 1 external feeder when idle, 0 while the tanker is actively working/using their tank.
     /// - Multi-Feeder Manifold: 3 external feeders when idle, or 2 while the tanker works/uses their tank.
@@ -91,7 +98,7 @@ public static class DirectTankFeedRules
 
     /// <summary>
     /// Returns true when a tanker pawn should gently hold stationary while external feeders are actively
-    /// plugged into their tank. Never holds drafted, downed, mental-state, or emergency-job pawns.
+    /// plugged into their tank. Never holds drafted, downed, mental-state, emergency-job, or player-forced pawns.
     /// </summary>
     public static bool ShouldHoldTankerStationary(
         int activeExternalFeederCount,
@@ -99,14 +106,57 @@ public static class DirectTankFeedRules
         bool tankerDrafted,
         bool tankerDowned,
         bool tankerInMentalState,
-        bool tankerInEmergencyJob)
+        bool tankerInEmergencyJob,
+        bool tankerInPlayerForcedJob = false)
     {
         return activeExternalFeederCount > 0
             && !tankerDead
             && !tankerDrafted
             && !tankerDowned
             && !tankerInMentalState
-            && !tankerInEmergencyJob;
+            && !tankerInEmergencyJob
+            && !tankerInPlayerForcedJob;
+    }
+
+    /// <summary>
+    /// Returns true when a standard (non-Multi-Feeder) tanker with an already-engaged external feeder
+    /// should briefly defer starting a new ordinary autonomous job until the active ~1.3s drink finishes.
+    /// Multi-Feeder tankers, idle waits, player-forced orders, drafted pawns, mental states, and emergencies
+    /// are never deferred.
+    /// </summary>
+    public static bool ShouldDeferNewJobForActiveStandardFeeder(
+        bool hasMultiFeeder,
+        int engagedExternalFeederCount,
+        bool tankerDead,
+        bool tankerDrafted,
+        bool tankerDowned,
+        bool tankerInMentalState,
+        bool nextJobIsEmergency,
+        bool nextJobIsPlayerForced,
+        bool nextJobIsIdleWait)
+    {
+        return !hasMultiFeeder
+            && engagedExternalFeederCount > 0
+            && !tankerDead
+            && !tankerDrafted
+            && !tankerDowned
+            && !tankerInMentalState
+            && !nextJobIsEmergency
+            && !nextJobIsPlayerForced
+            && !nextJobIsIdleWait;
+    }
+
+    /// <summary>
+    /// Returns true when pressurized direct-tank feeding beats a vanilla food source on FoodOptimality.
+    /// </summary>
+    public static bool ShouldPreferTankerOverVanillaFood(float tankerFoodOptimality, float vanillaFoodOptimality)
+    {
+        if (!float.IsFinite(tankerFoodOptimality) || !float.IsFinite(vanillaFoodOptimality))
+        {
+            return false;
+        }
+
+        return tankerFoodOptimality + PressurizedFeedOptimalityBonus > vanillaFoodOptimality;
     }
 
     public static bool CanDirectFeedTargetFromTank(
