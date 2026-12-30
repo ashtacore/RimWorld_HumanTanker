@@ -595,6 +595,102 @@ internal static class Program
             netLiveStored: float.NaN, netAvailableCapacity: float.PositiveInfinity, tankFillPriority: 4);
         AssertEqual(PipeTransferDirection.None, nonFinite.Direction, "Non-finite net values do not trigger transfer");
 
+        // Cooldown blocks passive transfer, but explicit forced right-click bypasses cooldown
+        PipeTransferDecision blockedCooldown = PipeNetTransferRules.PlanTransfer(
+            isCoolingDown: true, isExcludedPumpBackTarget: false, isRefrigeratedNet: false,
+            tankHasRefrigeration: true, tankAllowPullOverride: null, hasHigherPriorityImmediateDestination: false,
+            tankExtractableUnitsForNet: 10, tankCanAddUnitsOfNetFluid: 10,
+            netLiveStored: 20f, netAvailableCapacity: 20f, tankFillPriority: 4);
+        AssertEqual(PipeTransferDirection.None, blockedCooldown.Direction, "Cooldown blocks passive transfer");
+
+        PipeTransferDecision forcedCooldown = PipeNetTransferRules.PlanTransfer(
+            isCoolingDown: true, isExcludedPumpBackTarget: false, isRefrigeratedNet: false,
+            tankHasRefrigeration: true, tankAllowPullOverride: null, hasHigherPriorityImmediateDestination: false,
+            tankExtractableUnitsForNet: 0, tankCanAddUnitsOfNetFluid: 10,
+            netLiveStored: 20f, netAvailableCapacity: 20f, tankFillPriority: 2,
+            isForced: true, tankTotalStoredUnitsOfNetFluid: 0);
+        AssertEqual(PipeTransferDirection.FillFromNet, forcedCooldown.Direction, "Forced transfer bypasses cooldown and equal-priority tie when tank empty");
+        AssertEqual(10, forcedCooldown.UnitsToTransfer, "Forced fill transfers up to capacity");
+
+        // Equal priority (default Normal == Normal): passive yields None; forced pumps stored fluid or fills when empty/Feeder/net full
+        PipeTransferDecision passiveEqualTie = PipeNetTransferRules.PlanTransfer(
+            isCoolingDown: false, isExcludedPumpBackTarget: false, isRefrigeratedNet: true,
+            tankHasRefrigeration: true, tankAllowPullOverride: null, hasHigherPriorityImmediateDestination: false,
+            tankExtractableUnitsForNet: 0, tankCanAddUnitsOfNetFluid: 10,
+            netLiveStored: 20f, netAvailableCapacity: 20f, tankFillPriority: 2);
+        AssertEqual(PipeTransferDirection.None, passiveEqualTie.Direction, "Passive equal priority yields None to prevent thrashing");
+
+        PipeTransferDecision forcedEqualPump = PipeNetTransferRules.PlanTransfer(
+            isCoolingDown: false, isExcludedPumpBackTarget: false, isRefrigeratedNet: true,
+            tankHasRefrigeration: false, tankAllowPullOverride: null, hasHigherPriorityImmediateDestination: false,
+            tankExtractableUnitsForNet: 0, tankCanAddUnitsOfNetFluid: 10,
+            netLiveStored: 20f, netAvailableCapacity: 20f, tankFillPriority: 2,
+            isForced: true, tankTotalStoredUnitsOfNetFluid: 6);
+        AssertEqual(PipeTransferDirection.PumpIntoNet, forcedEqualPump.Direction, "Forced equal-priority tank with stored fluid pumps into net");
+        AssertEqual(6, forcedEqualPump.UnitsToTransfer, "Forced equal-priority pump transfers all 6 stored units");
+
+        PipeTransferDecision forcedEqualFeederFill = PipeNetTransferRules.PlanTransfer(
+            isCoolingDown: false, isExcludedPumpBackTarget: true, isRefrigeratedNet: true,
+            tankHasRefrigeration: false, tankAllowPullOverride: null, hasHigherPriorityImmediateDestination: false,
+            tankExtractableUnitsForNet: 0, tankCanAddUnitsOfNetFluid: 10,
+            netLiveStored: 20f, netAvailableCapacity: 20f, tankFillPriority: 2,
+            isForced: true, tankTotalStoredUnitsOfNetFluid: 6);
+        AssertEqual(PipeTransferDirection.FillFromNet, forcedEqualFeederFill.Direction, "Forced click on excluded Feeder falls through to FillFromNet");
+
+        // Forced high-priority tank with partial stock fills remaining space; when full, forced click falls back to pumping into net
+        PipeTransferDecision forcedHighPartialFill = PipeNetTransferRules.PlanTransfer(
+            isCoolingDown: false, isExcludedPumpBackTarget: false, isRefrigeratedNet: true,
+            tankHasRefrigeration: false, tankAllowPullOverride: null, hasHigherPriorityImmediateDestination: false,
+            tankExtractableUnitsForNet: 0, tankCanAddUnitsOfNetFluid: 10,
+            netLiveStored: 20f, netAvailableCapacity: 20f, tankFillPriority: 3,
+            isForced: true, tankTotalStoredUnitsOfNetFluid: 5);
+        AssertEqual(PipeTransferDirection.FillFromNet, forcedHighPartialFill.Direction, "Forced higher-priority tank with free space fills instead of draining");
+
+        PipeTransferDecision forcedHighFullPump = PipeNetTransferRules.PlanTransfer(
+            isCoolingDown: false, isExcludedPumpBackTarget: false, isRefrigeratedNet: true,
+            tankHasRefrigeration: true, tankAllowPullOverride: null, hasHigherPriorityImmediateDestination: false,
+            tankExtractableUnitsForNet: 0, tankCanAddUnitsOfNetFluid: 0,
+            netLiveStored: 20f, netAvailableCapacity: 20f, tankFillPriority: 3,
+            isForced: true, tankTotalStoredUnitsOfNetFluid: 15);
+        AssertEqual(PipeTransferDirection.PumpIntoNet, forcedHighFullPump.Direction, "Forced full higher-priority tank falls back to pumping into net");
+
+        // Explicit pull override & on-demand higher-priority destination unlock refrigerated PipeNet pull for unrefrigerated tank
+        PipeTransferDecision overridePull = PipeNetTransferRules.PlanTransfer(
+            isCoolingDown: false, isExcludedPumpBackTarget: false, isRefrigeratedNet: true,
+            tankHasRefrigeration: false, tankAllowPullOverride: true, hasHigherPriorityImmediateDestination: false,
+            tankExtractableUnitsForNet: 0, tankCanAddUnitsOfNetFluid: 12,
+            netLiveStored: 30f, netAvailableCapacity: 10f, tankFillPriority: 3);
+        AssertEqual(PipeTransferDirection.FillFromNet, overridePull.Direction, "Explicit tankAllowPullOverride allows refrigerated pull");
+
+        PipeTransferDecision overrideBlockedFridge = PipeNetTransferRules.PlanTransfer(
+            isCoolingDown: false, isExcludedPumpBackTarget: false, isRefrigeratedNet: true,
+            tankHasRefrigeration: true, tankAllowPullOverride: false, hasHigherPriorityImmediateDestination: false,
+            tankExtractableUnitsForNet: 0, tankCanAddUnitsOfNetFluid: 12,
+            netLiveStored: 30f, netAvailableCapacity: 10f, tankFillPriority: 4);
+        AssertEqual(PipeTransferDirection.None, overrideBlockedFridge.Direction, "Explicit false override blocks even refrigerated tank from passive pull");
+
+        PipeTransferDecision onDemandPull = PipeNetTransferRules.PlanTransfer(
+            isCoolingDown: false, isExcludedPumpBackTarget: false, isRefrigeratedNet: true,
+            tankHasRefrigeration: false, tankAllowPullOverride: null, hasHigherPriorityImmediateDestination: true,
+            tankExtractableUnitsForNet: 0, tankCanAddUnitsOfNetFluid: 12,
+            netLiveStored: 30f, netAvailableCapacity: 10f, tankFillPriority: 2);
+        AssertEqual(PipeTransferDirection.FillFromNet, onDemandPull.Direction, "On-demand higher-priority destination unlocks refrigerated pull at Normal tank priority");
+
+        // Full-net and Feeder split-priority: when pump-back is impossible, Dual Tank still fills high-priority chamber B
+        PipeTransferDecision fullNetSplitFill = PipeNetTransferRules.PlanTransfer(
+            isCoolingDown: false, isExcludedPumpBackTarget: false, isRefrigeratedNet: true,
+            tankHasRefrigeration: true, tankAllowPullOverride: null, hasHigherPriorityImmediateDestination: false,
+            tankExtractableUnitsForNet: 10, tankCanAddUnitsOfNetFluid: 12,
+            netLiveStored: 100f, netAvailableCapacity: 0f, tankFillPriority: 4);
+        AssertEqual(PipeTransferDirection.FillFromNet, fullNetSplitFill.Direction, "Full net falls through to filling high-priority chamber B");
+
+        PipeTransferDecision feederSplitFill = PipeNetTransferRules.PlanTransfer(
+            isCoolingDown: false, isExcludedPumpBackTarget: true, isRefrigeratedNet: true,
+            tankHasRefrigeration: true, tankAllowPullOverride: null, hasHigherPriorityImmediateDestination: false,
+            tankExtractableUnitsForNet: 10, tankCanAddUnitsOfNetFluid: 12,
+            netLiveStored: 100f, netAvailableCapacity: 50f, tankFillPriority: 4);
+        AssertEqual(PipeTransferDirection.FillFromNet, feederSplitFill.Direction, "Excluded Feeder falls through to filling high-priority chamber B");
+
         // Cooldown prevents fill/dispense thrashing
         PipeNetCooldownTracker cooldown = new(900);
         AssertEqual(false, cooldown.IsCoolingDown(1, 99, 1000), "Not cooling down initially");

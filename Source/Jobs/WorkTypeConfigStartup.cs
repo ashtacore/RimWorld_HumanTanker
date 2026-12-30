@@ -53,7 +53,7 @@ public static class WorkTypeConfigStartup
                 sortable = true,
                 modContentPack = workType.modContentPack
             };
-            DefDatabase<PawnColumnDef>.Add(column);
+            DefGenerator.AddImpliedDef(column);
         }
 
         List<PawnColumnDef>? columns = PawnTableDefOf.Work?.columns;

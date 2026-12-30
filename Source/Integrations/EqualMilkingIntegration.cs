@@ -5,6 +5,7 @@ using HumanTanker.Core;
 using HumanTanker.Implants;
 using HumanTanker.Mod;
 using HumanTanker.Patches;
+using RimWorld;
 using Verse;
 
 namespace HumanTanker.Integrations;
@@ -15,10 +16,18 @@ namespace HumanTanker.Integrations;
 /// 2. Dynamically hooks EqualMilking.CompEquallyMilkable.Gathered(Pawn doer, Building_Milking machine)
 ///    so hand-milking by a tanker pawn routes produced milk directly into the tank while always
 ///    allowing Drain() to run and leaving piped milking machines untouched.
+/// 3. Dynamically hooks EqualMilking.WorkGiver_EquallyMilk.HasJobOnThing(Pawn, Thing, bool)
+///    (covering both WorkGiver_EquallyMilk and WorkGiver_EquallyMilkEntity) so matched milk tankers
+///    receive soft work prioritization when Equal Milking replaces vanilla WorkGiver_Milk.
 /// </summary>
 public static class EqualMilkingIntegration
 {
+    private static readonly Func<CompHasGatherableBodyResource, ThingDef?>? ResourceDefGetter =
+        CreateResourceDefGetter();
+    private static Func<Pawn, Pawn, bool, bool>? _ideoMilkerWillingTo;
+
     public static bool IsPatched { get; private set; }
+    public static bool IsWorkGiverPatched { get; private set; }
 
     public static void RegisterPipeNets()
     {
@@ -29,7 +38,12 @@ public static class EqualMilkingIntegration
     public static void ApplyIfLoaded(Harmony harmony)
     {
         RegisterPipeNets();
+        PatchGathered(harmony);
+        PatchWorkGiverEquallyMilk(harmony);
+    }
 
+    private static void PatchGathered(Harmony harmony)
+    {
         try
         {
             Type? compType = GenTypes.GetTypeInAnyAssembly("EqualMilking.CompEquallyMilkable");
@@ -64,6 +78,103 @@ public static class EqualMilkingIntegration
         {
             IsPatched = false;
             HumanTankerLog.Warning($"Equal Milking soft integration failed to patch safely; core patches remain active. Details: {ex.Message}");
+        }
+    }
+
+    private static void PatchWorkGiverEquallyMilk(Harmony harmony)
+    {
+        try
+        {
+            Type? workGiverType = GenTypes.GetTypeInAnyAssembly("EqualMilking.WorkGiver_EquallyMilk");
+            if (workGiverType == null)
+            {
+                return;
+            }
+
+            MethodInfo? target = AccessTools.Method(workGiverType, "HasJobOnThing", [typeof(Pawn), typeof(Thing), typeof(bool)]);
+            MethodInfo? postfix = AccessTools.Method(typeof(EqualMilkingIntegration), nameof(EquallyMilk_HasJobOnThing_Postfix));
+            if (target == null || postfix == null)
+            {
+                HumanTankerLog.Warning("Equal Milking detected, but WorkGiver_EquallyMilk.HasJobOnThing(Pawn, Thing, bool) was not found; skipping Equal Milking tanker preference hook.");
+                return;
+            }
+
+            // Optional Ideology willingness guard matching WorkGiver_EquallyMilk.HasJobOnThing
+            Type? ideoHooksType = GenTypes.GetTypeInAnyAssembly("EqualMilking.Helpers.IdeoHooks");
+            MethodInfo? willingMethod = ideoHooksType != null
+                ? AccessTools.Method(ideoHooksType, "MilkerWillingTo", [typeof(Pawn), typeof(Pawn), typeof(bool)])
+                : null;
+            if (willingMethod != null && willingMethod.IsStatic && willingMethod.ReturnType == typeof(bool))
+            {
+                _ideoMilkerWillingTo = (Func<Pawn, Pawn, bool, bool>)Delegate.CreateDelegate(
+                    typeof(Func<Pawn, Pawn, bool, bool>), willingMethod);
+            }
+
+            harmony.Patch(target, postfix: new HarmonyMethod(postfix));
+            IsWorkGiverPatched = true;
+            HumanTankerLog.Debug("Equal Milking soft integration patched WorkGiver_EquallyMilk.HasJobOnThing cleanly.");
+        }
+        catch (Exception ex)
+        {
+            IsWorkGiverPatched = false;
+            HumanTankerLog.Warning($"Equal Milking WorkGiver soft integration failed to patch safely; core patches remain active. Details: {ex.Message}");
+        }
+    }
+
+    private static Func<CompHasGatherableBodyResource, ThingDef?>? CreateResourceDefGetter()
+    {
+        try
+        {
+            MethodInfo? getter = typeof(CompHasGatherableBodyResource)
+                .GetProperty("ResourceDef", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
+                ?.GetGetMethod(nonPublic: true);
+            return getter != null
+                ? (Func<CompHasGatherableBodyResource, ThingDef?>)Delegate.CreateDelegate(
+                    typeof(Func<CompHasGatherableBodyResource, ThingDef?>), getter)
+                : null;
+        }
+        catch (Exception ex)
+        {
+            HumanTankerLog.Warning($"Failed to bind CompHasGatherableBodyResource.ResourceDef getter: {ex.Message}");
+            return null;
+        }
+    }
+
+    private static void EquallyMilk_HasJobOnThing_Postfix(WorkGiver __instance, Pawn pawn, Thing t, bool forced, ref bool __result, bool __runOriginal)
+    {
+        if (!__runOriginal || !__result || forced || pawn == null || t == null)
+        {
+            return;
+        }
+
+        Pawn? targetPawn = t as Pawn ?? t.TryGetComp<CompEntityHolder>()?.HeldPawn;
+        if (targetPawn == null)
+        {
+            return;
+        }
+
+        CompMilkable? milkable = targetPawn.TryGetComp<CompMilkable>();
+        if (milkable == null)
+        {
+            return;
+        }
+
+        ThingDef? milkDef = (ResourceDefGetter != null ? ResourceDefGetter(milkable) : null) ?? milkable.Props?.milkDef;
+        if (milkDef == null)
+        {
+            return;
+        }
+
+        if (TankerWorkAffinity.ShouldDeferMilkWork(
+                __instance,
+                pawn,
+                t,
+                targetPawn,
+                milkDef,
+                forced,
+                extraTankerPredicate: otherPawn => _ideoMilkerWillingTo == null || _ideoMilkerWillingTo(otherPawn, targetPawn, false)))
+        {
+            __result = false;
         }
     }
 
