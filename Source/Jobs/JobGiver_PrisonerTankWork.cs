@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using HumanTanker.Core;
 using HumanTanker.Implants;
+using HumanTanker.Integrations;
 using HumanTanker.Mod;
 using HumanTanker.Storage;
 using RimWorld;
@@ -45,7 +46,7 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
                 return null;
             }
 
-            if (tank == null)
+            if (tank == null || !PrisonExpandedBridge.AllowsTankWork(pawn))
             {
                 return null;
             }
@@ -128,7 +129,10 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
             return null;
         }
 
-        if (!foundCell.IsValid || !pawn.CanReserveAndReach(foundCell, PathEndMode.ClosestTouch, Danger.Some))
+        if (!foundCell.IsValid
+            || foundCell.IsForbidden(pawn)
+            || foundCell.ContainsStaticFire(pawn.Map)
+            || !pawn.CanReserveAndReach(foundCell, PathEndMode.ClosestTouch, Danger.Some))
         {
             return null;
         }
@@ -267,6 +271,8 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
                 out IntVec3 betterCell,
                 needAccurateResult: false)
             && betterCell.IsValid
+            && !betterCell.IsForbidden(pawn)
+            && !betterCell.ContainsStaticFire(pawn.Map)
             && pawn.CanReach(betterCell, PathEndMode.ClosestTouch, Danger.Some);
     }
 

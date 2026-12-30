@@ -533,6 +533,18 @@ internal static class Program
         AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, true, false, false, false, false, true, true, true), "Medical-rest prisoner excluded");
         AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, true, false, false, false, false, false, false, true), "Sleeping prisoner excluded");
         AssertEqual(false, PrisonerTankWorkRules.CanPrisonerDoTankWork(true, true, false, true, false, false, false, false, false, true, false), "No manipulation excluded");
+
+        // Prison Expanded regime gating (unmanaged vs painted prison regimes, confinement, penal squad)
+        AssertEqual(true, PrisonerTankWorkRules.AllowsTankWorkInPrisonExpanded(isManagedPrisoner: false, isConfined: false, (int)PrisonExpandedRegimePhase.Lockup, isPenalActive: false), "Unmanaged vanilla prisoner unaffected by PE phases");
+        AssertEqual(false, PrisonerTankWorkRules.AllowsTankWorkInPrisonExpanded(isManagedPrisoner: false, isConfined: false, (int)PrisonExpandedRegimePhase.Work, isPenalActive: true), "Active penal-squad prisoner excluded");
+        AssertEqual(true, PrisonerTankWorkRules.AllowsTankWorkInPrisonExpanded(isManagedPrisoner: true, isConfined: false, (int)PrisonExpandedRegimePhase.Work, isPenalActive: false), "Managed prisoner works during Work phase");
+        AssertEqual(true, PrisonerTankWorkRules.AllowsTankWorkInPrisonExpanded(isManagedPrisoner: true, isConfined: false, (int)PrisonExpandedRegimePhase.Free, isPenalActive: false), "Managed prisoner works during Free phase");
+        AssertEqual(false, PrisonerTankWorkRules.AllowsTankWorkInPrisonExpanded(isManagedPrisoner: true, isConfined: true, (int)PrisonExpandedRegimePhase.Work, isPenalActive: false), "Solitary/confined prisoner blocked even during Work phase");
+        AssertEqual(false, PrisonerTankWorkRules.AllowsTankWorkInPrisonExpanded(isManagedPrisoner: true, isConfined: false, (int)PrisonExpandedRegimePhase.Lockup, isPenalActive: false), "Managed prisoner blocked during Lockup");
+        AssertEqual(false, PrisonerTankWorkRules.AllowsTankWorkInPrisonExpanded(isManagedPrisoner: true, isConfined: false, (int)PrisonExpandedRegimePhase.Sleep, isPenalActive: false), "Managed prisoner blocked during Sleep");
+        AssertEqual(false, PrisonerTankWorkRules.AllowsTankWorkInPrisonExpanded(isManagedPrisoner: true, isConfined: false, (int)PrisonExpandedRegimePhase.Eat, isPenalActive: false), "Managed prisoner defers during scheduled Eat phase");
+        AssertEqual(false, PrisonerTankWorkRules.AllowsTankWorkInPrisonExpanded(isManagedPrisoner: true, isConfined: false, (int)PrisonExpandedRegimePhase.Yard, isPenalActive: false), "Managed prisoner defers during Yard phase");
+        AssertEqual(false, PrisonerTankWorkRules.AllowsTankWorkInPrisonExpanded(isManagedPrisoner: true, isConfined: false, (int)PrisonExpandedRegimePhase.Wash, isPenalActive: false), "Managed prisoner defers during Wash phase");
     }
 
     private static void TestPipeNetTransferRules()
