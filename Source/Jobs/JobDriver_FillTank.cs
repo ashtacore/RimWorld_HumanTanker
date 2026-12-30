@@ -39,35 +39,44 @@ public sealed class JobDriver_FillTank : JobDriver
         Toil extractNext = ToilMaker.MakeToil("ExtractNextTankFillTarget");
         extractNext.initAction = () =>
         {
-            if (TargetA.HasThing && !TargetA.Thing.Destroyed && TargetA.Thing.Spawned)
+            Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
+            if (TargetA.HasThing && IsValidFillThing(TargetA.Thing, tank))
             {
                 return;
             }
 
-            if (job.targetQueueA != null && job.targetQueueA.Count > 0)
+            if (job.targetQueueA != null)
             {
-                job.SetTarget(TargetIndex.A, job.targetQueueA[0]);
-                job.targetQueueA.RemoveAt(0);
+                while (job.targetQueueA.Count > 0)
+                {
+                    LocalTargetInfo nextTarget = job.targetQueueA[0];
+                    job.targetQueueA.RemoveAt(0);
+                    if (nextTarget.HasThing && IsValidFillThing(nextTarget.Thing, tank))
+                    {
+                        job.SetTarget(TargetIndex.A, nextTarget);
+                        return;
+                    }
+                }
             }
-            else
-            {
-                EndJobWith(JobCondition.Succeeded);
-            }
+
+            EndJobWith(JobCondition.Succeeded);
         };
 
         Toil gotoTarget = Toils_Goto.GotoThing(TargetIndex.A, PathEndMode.ClosestTouch)
-            .FailOnDespawnedNullOrForbidden(TargetIndex.A);
+            .FailOnDespawnedNullOrForbidden(TargetIndex.A)
+            .FailOn(() => !IsCurrentFillTargetValid());
 
         Toil waitPump = ToilMaker.MakeToil("WaitPumpIntoTank");
         waitPump.defaultCompleteMode = ToilCompleteMode.Delay;
         waitPump.defaultDuration = BulkHaulPlanner.MinTransferTicks;
         waitPump.FailOnDespawnedNullOrForbidden(TargetIndex.A);
         waitPump.FailOnCannotTouch(TargetIndex.A, PathEndMode.ClosestTouch);
+        waitPump.FailOn(() => !IsCurrentFillTargetValid());
         waitPump.initAction = () =>
         {
             Thing? thing = TargetA.Thing;
             Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
-            if (thing == null || thing.Destroyed || !thing.Spawned || IsThingForbiddenForActor(thing) || tank == null)
+            if (!IsValidFillThing(thing, tank) || thing == null || tank == null)
             {
                 EndJobWith(JobCondition.Incompletable);
                 return;
@@ -93,7 +102,7 @@ public sealed class JobDriver_FillTank : JobDriver
         {
             Thing? thing = TargetA.Thing;
             Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
-            if (thing != null && !thing.Destroyed && thing.Spawned && !IsThingForbiddenForActor(thing) && tank != null)
+            if (IsValidFillThing(thing, tank) && thing != null && tank != null)
             {
                 tank.TryAddLiquid(thing);
             }
@@ -114,7 +123,7 @@ public sealed class JobDriver_FillTank : JobDriver
             while (job.targetQueueA.Count > 0)
             {
                 Thing? next = job.targetQueueA[0].Thing;
-                if (next != null && !next.Destroyed && next.Spawned && tank.EstimateCanAddCount(next.def, next.stackCount) > 0)
+                if (IsValidFillThing(next, tank))
                 {
                     JumpToToil(extractNext);
                     return;
@@ -129,6 +138,26 @@ public sealed class JobDriver_FillTank : JobDriver
         yield return waitPump;
         yield return applyPump;
         yield return jumpIfMore;
+    }
+
+    private bool IsCurrentFillTargetValid()
+    {
+        return TargetA.HasThing && IsValidFillThing(TargetA.Thing, TankUtility.TryGetTank(pawn));
+    }
+
+    private bool IsValidFillThing(Thing? thing, Hediff_HumanTank? tank)
+    {
+        if (thing == null || tank == null)
+        {
+            return false;
+        }
+
+        return TankJobGuardRules.IsFillTargetValidMidJob(
+            existsAndSpawned: thing.Spawned,
+            isDestroyed: thing.Destroyed,
+            isForbiddenForActor: IsThingForbiddenForActor(thing),
+            isBurning: thing.IsBurning(),
+            tankCanAddUnits: tank.EstimateCanAddCount(thing.def, 1));
     }
 
     private bool IsThingForbiddenForActor(Thing thing)

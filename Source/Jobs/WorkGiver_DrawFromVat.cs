@@ -76,7 +76,20 @@ public sealed class WorkGiver_DrawFromVat : WorkGiver_Scanner
             return null;
         }
 
-        if (vatPawn.HostileTo(pawn) || (!forced && vatPawn.IsForbidden(pawn)))
+        if (!TankJobGuardRules.IsVatTargetUsable(
+                isSpawned: vatPawn.Spawned,
+                isDead: vatPawn.Dead,
+                isDrafted: vatPawn.Drafted,
+                isHostileToActor: vatPawn.HostileTo(pawn),
+                isPrisonerOfColony: vatPawn.IsPrisonerOfColony,
+                isInAggroMentalState: vatPawn.InAggroMentalState,
+                isPrisonBreaking: PrisonBreakUtility.IsPrisonBreaking(vatPawn),
+                hasTank: true))
+        {
+            return null;
+        }
+
+        if (!forced && vatPawn.IsForbidden(pawn))
         {
             return null;
         }

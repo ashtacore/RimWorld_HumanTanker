@@ -56,6 +56,24 @@ public static class PipeTransferCooldownRegistry
 
         return true;
     }
+
+    internal static bool IsBuildingValidForActor(Pawn pawn, Thing? target)
+    {
+        if (pawn == null || target == null)
+        {
+            return false;
+        }
+
+        bool forbidden = target.IsForbidden(pawn) || (pawn.IsPrisonerOfColony && target.IsForbidden(Faction.OfPlayer));
+        Faction expectedFaction = pawn.IsPrisonerOfColony ? Faction.OfPlayer : pawn.Faction;
+        return TankJobGuardRules.IsPipeBuildingValidForActor(
+            existsAndSpawned: target.Spawned,
+            isDestroyed: target.Destroyed,
+            isForbiddenForActor: forbidden,
+            isBurning: target.IsBurning(),
+            isOperational: IsBuildingOperational(target),
+            matchesExpectedFaction: target.Faction == expectedFaction);
+    }
 }
 
 public sealed class JobDriver_FillFromPipeNet : JobDriver
@@ -68,16 +86,19 @@ public sealed class JobDriver_FillFromPipeNet : JobDriver
     protected override IEnumerable<Toil> MakeNewToils()
     {
         this.FailOnDespawnedNullOrForbidden(TargetIndex.A);
-        this.FailOn(() => TankUtility.TryGetTank(pawn) == null || !PipeTransferCooldownRegistry.IsBuildingOperational(TargetA.Thing));
+        this.FailOn(() => TankUtility.TryGetTank(pawn) == null || !PipeTransferCooldownRegistry.IsBuildingValidForActor(pawn, TargetA.Thing));
 
         PathEndMode endMode = TargetA.Thing?.def.hasInteractionCell == true ? PathEndMode.InteractionCell : PathEndMode.Touch;
-        yield return Toils_Goto.GotoThing(TargetIndex.A, endMode);
+        Toil gotoTarget = Toils_Goto.GotoThing(TargetIndex.A, endMode)
+            .FailOn(IsPipeFillUnavailable);
+        yield return gotoTarget;
 
         Toil waitFill = ToilMaker.MakeToil("WaitFillFromPipeNet");
         waitFill.defaultCompleteMode = ToilCompleteMode.Delay;
         waitFill.defaultDuration = BulkHaulPlanner.MinTransferTicks;
         waitFill.FailOnDespawnedNullOrForbidden(TargetIndex.A);
         waitFill.FailOnCannotTouch(TargetIndex.A, endMode);
+        waitFill.FailOn(IsPipeFillUnavailable);
         waitFill.initAction = () =>
         {
             Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
@@ -186,6 +207,19 @@ public sealed class JobDriver_FillFromPipeNet : JobDriver
         yield return waitFill;
         yield return applyFill;
     }
+
+    private bool IsPipeFillUnavailable()
+    {
+        Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
+        if (tank == null
+            || !PipeSystemBridge.TryGetPipeNetForLiquid(TargetA.Thing, job.thingDefToCarry, out PipeNetHandle handle)
+            || !handle.IsValid)
+        {
+            return true;
+        }
+
+        return tank.EstimateCanAddCount(handle.LiquidDef, 1) <= 0 || handle.GetCurrentStored() < 1f;
+    }
 }
 
 public sealed class JobDriver_PumpToPipeNet : JobDriver
@@ -198,16 +232,19 @@ public sealed class JobDriver_PumpToPipeNet : JobDriver
     protected override IEnumerable<Toil> MakeNewToils()
     {
         this.FailOnDespawnedNullOrForbidden(TargetIndex.A);
-        this.FailOn(() => TankUtility.TryGetTank(pawn) == null || !PipeTransferCooldownRegistry.IsBuildingOperational(TargetA.Thing));
+        this.FailOn(() => TankUtility.TryGetTank(pawn) == null || !PipeTransferCooldownRegistry.IsBuildingValidForActor(pawn, TargetA.Thing));
 
         PathEndMode endMode = TargetA.Thing?.def.hasInteractionCell == true ? PathEndMode.InteractionCell : PathEndMode.Touch;
-        yield return Toils_Goto.GotoThing(TargetIndex.A, endMode);
+        Toil gotoTarget = Toils_Goto.GotoThing(TargetIndex.A, endMode)
+            .FailOn(IsPipePumpUnavailable);
+        yield return gotoTarget;
 
         Toil waitPump = ToilMaker.MakeToil("WaitPumpToPipeNet");
         waitPump.defaultCompleteMode = ToilCompleteMode.Delay;
         waitPump.defaultDuration = BulkHaulPlanner.MinTransferTicks;
         waitPump.FailOnDespawnedNullOrForbidden(TargetIndex.A);
         waitPump.FailOnCannotTouch(TargetIndex.A, endMode);
+        waitPump.FailOn(IsPipePumpUnavailable);
         waitPump.initAction = () =>
         {
             Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
@@ -338,5 +375,24 @@ public sealed class JobDriver_PumpToPipeNet : JobDriver
 
         yield return waitPump;
         yield return applyPump;
+    }
+
+    private bool IsPipePumpUnavailable()
+    {
+        Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
+        if (tank == null
+            || TargetA.Thing == null
+            || PipeNetTransferRules.IsExcludedPumpBackBuilding(TargetA.Thing.def.defName)
+            || !PipeSystemBridge.TryGetPipeNetForLiquid(TargetA.Thing, job.thingDefToCarry, out PipeNetHandle handle)
+            || !handle.IsValid)
+        {
+            return true;
+        }
+
+        StoragePriority netPriority = (StoragePriority)PipeNetTransferRules.DefaultPipeNetImplicitPriority;
+        int stored = job.playerForced
+            ? tank.CountStored(handle.LiquidDef)
+            : tank.CountExtractableForPriority(handle.LiquidDef, netPriority);
+        return stored <= 0 || handle.GetAvailableCapacity() < 1f;
     }
 }

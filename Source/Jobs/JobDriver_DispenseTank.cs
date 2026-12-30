@@ -20,11 +20,14 @@ public sealed class JobDriver_DispenseTank : JobDriver
         this.FailOn(() => TankUtility.TryGetTank(pawn) == null);
         this.FailOn(() => !TargetA.Cell.IsValid || pawn.Map == null);
 
-        yield return Toils_Goto.GotoCell(TargetIndex.A, PathEndMode.ClosestTouch);
+        Toil gotoCell = Toils_Goto.GotoCell(TargetIndex.A, PathEndMode.ClosestTouch)
+            .FailOn(IsDispenseDestinationInvalid);
 
         Toil waitDispense = ToilMaker.MakeToil("WaitDispenseFromTank");
         waitDispense.defaultCompleteMode = ToilCompleteMode.Delay;
         waitDispense.defaultDuration = BulkHaulPlanner.MinTransferTicks;
+        waitDispense.FailOnCannotTouch(TargetIndex.A, PathEndMode.ClosestTouch);
+        waitDispense.FailOn(IsDispenseDestinationInvalid);
         waitDispense.initAction = () =>
         {
             Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
@@ -67,7 +70,7 @@ public sealed class JobDriver_DispenseTank : JobDriver
             }
 
             int remaining = ComputeDispenseCount(tank, targetDef, map, TargetA.Cell, job.count);
-            StoragePriority destPriority = GetCellPriority(map, TargetA.Cell);
+            StoragePriority destPriority = GetCellPriority(map, TargetA.Cell, targetDef);
             while (remaining > 0)
             {
                 int batch = Math.Min(remaining, targetDef.stackLimit);
@@ -91,13 +94,46 @@ public sealed class JobDriver_DispenseTank : JobDriver
             }
         };
 
+        yield return gotoCell;
         yield return waitDispense;
         yield return applyDispense;
     }
 
-    private static int ComputeDispenseCount(Hediff_HumanTank tank, ThingDef def, Map map, IntVec3 cell, int jobCount)
+    private bool IsDispenseDestinationInvalid()
     {
-        StoragePriority destPriority = GetCellPriority(map, cell);
+        Map? map = pawn.Map;
+        Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
+        if (map == null || tank == null || !TargetA.Cell.IsValid)
+        {
+            return true;
+        }
+
+        ThingDef? targetDef = job.thingDefToCarry ?? tank.GetFirstDispenseCandidateDef(map, TargetA.Cell);
+        if (targetDef == null)
+        {
+            return true;
+        }
+
+        bool forbidden = TargetA.Cell.IsForbidden(pawn);
+        StoragePriority destPriority = GetCellPriority(map, TargetA.Cell, targetDef);
+        int available = ComputeDispenseCount(tank, targetDef, map, TargetA.Cell, job.count);
+
+        return !TankJobGuardRules.IsDispenseDestinationValidMidJob(
+            cellIsValid: TargetA.Cell.IsValid,
+            isForbiddenForActor: forbidden,
+            hasStaticFire: TargetA.Cell.ContainsStaticFire(map),
+            destinationAcceptsFluid: destPriority != StoragePriority.Unstored,
+            dispenseUnitsAvailable: available);
+    }
+
+    private int ComputeDispenseCount(Hediff_HumanTank tank, ThingDef def, Map map, IntVec3 cell, int jobCount)
+    {
+        StoragePriority destPriority = GetCellPriority(map, cell, def);
+        if (destPriority == StoragePriority.Unstored)
+        {
+            return 0;
+        }
+
         int stored = tank.CountExtractableForPriority(def, destPriority);
         if (stored <= 0)
         {
@@ -109,9 +145,25 @@ public sealed class JobDriver_DispenseTank : JobDriver
         return Math.Min(cap, Math.Max(0, cellSpace));
     }
 
-    private static StoragePriority GetCellPriority(Map map, IntVec3 cell)
+    private StoragePriority GetCellPriority(Map map, IntVec3 cell, ThingDef def)
     {
         SlotGroup? group = cell.GetSlotGroup(map);
-        return group != null ? group.Settings.Priority : StoragePriority.Unstored;
+        if (group == null || group.parent == null || !group.parent.HaulDestinationEnabled)
+        {
+            return StoragePriority.Unstored;
+        }
+
+        Faction expectedFaction = pawn.IsPrisonerOfColony ? Faction.OfPlayer : pawn.Faction;
+        if (group.parent is Thing parentThing && parentThing.Faction != expectedFaction)
+        {
+            return StoragePriority.Unstored;
+        }
+
+        if (!group.Settings.AllowedToAccept(def))
+        {
+            return StoragePriority.Unstored;
+        }
+
+        return group.Settings.Priority;
     }
 }
