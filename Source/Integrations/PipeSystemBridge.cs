@@ -119,6 +119,45 @@ public static class PipeSystemBridge
         return PipeNetTransferRules.IsValidPipeAccessBuilding(building.def.defName, HasResourceStorageComp(building));
     }
 
+    /// <summary>
+    /// Returns true if a Building_Storage is an auto-dispensing PipeSystem endpoint (CompConvertToThing,
+    /// e.g. VNPE_NutrientPasteFeeder / EM_MilkTap / EM_HumanMilkTap) or belongs to the same PipeNet,
+    /// so on-demand PipeNet pulls never treat self-net endpoints as external destinations.
+    /// </summary>
+    public static bool IsPipeStorageEndpointForNet(Thing? building, int sourceNetKey)
+    {
+        EnsureInitialized();
+        if (!_available || building is not ThingWithComps twc || twc.AllComps == null)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < twc.AllComps.Count; i++)
+        {
+            ThingComp comp = twc.AllComps[i];
+            if (comp == null)
+            {
+                continue;
+            }
+
+            if (_compConvertToThingType != null && _compConvertToThingType.IsInstanceOfType(comp))
+            {
+                return true;
+            }
+
+            if (sourceNetKey != 0 && _compResourceType != null && _compResourceType.IsInstanceOfType(comp))
+            {
+                object? rawNet = _compPipeNetProp?.GetValue(comp);
+                if (rawNet != null && RuntimeHelpers.GetHashCode(rawNet) == sourceNetKey)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     public static bool TryGetPipeNet(Thing? building, out PipeNetHandle handle)
     {
         return TryGetPipeNetForLiquid(building, null, out handle);

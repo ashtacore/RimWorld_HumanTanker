@@ -82,7 +82,8 @@ public static class PipeNetTransferRules
         int netImplicitPriority = DefaultPipeNetImplicitPriority,
         int minTransferUnits = DefaultMinTransferUnits,
         bool isForced = false,
-        int tankTotalStoredUnitsOfNetFluid = 0)
+        int tankTotalStoredUnitsOfNetFluid = 0,
+        int immediateDestinationFreeUnits = int.MaxValue)
     {
         if (isCoolingDown && !isForced)
         {
@@ -115,19 +116,38 @@ public static class PipeNetTransferRules
         }
 
         // 2. Fill tank from PipeNet (respecting anti-spoilage guard & independent fill priority;
-        // forced right-click honors explicit player intent even at equal priority or on refrigerated nets).
+        // forced right-click honors explicit player intent even at equal priority or on refrigerated nets;
+        // on-demand pull without passive authorization is capped to actual immediate destination free space).
         if (tankCanAddUnitsOfNetFluid >= minUnits && netStoredUnits >= minUnits)
         {
-            bool pullAllowed = isForced
-                || !isRefrigeratedNet
+            if (isForced)
+            {
+                int units = Math.Min(tankCanAddUnitsOfNetFluid, netStoredUnits);
+                return new PipeTransferDecision(PipeTransferDirection.FillFromNet, units);
+            }
+
+            bool passivePullAllowed = !isRefrigeratedNet
                 || LiquidFilterRules.CanPullFromRefrigeratedPipeNet(
                     tankHasRefrigeration,
                     tankAllowPullOverride,
-                    hasHigherPriorityImmediateDestination);
+                    isOnDemandForImmediateDispense: false);
 
-            if (pullAllowed && (isForced || tankFillPriority > netImplicitPriority || hasHigherPriorityImmediateDestination))
+            if (passivePullAllowed && tankFillPriority > netImplicitPriority)
             {
                 int units = Math.Min(tankCanAddUnitsOfNetFluid, netStoredUnits);
+                return new PipeTransferDecision(PipeTransferDirection.FillFromNet, units);
+            }
+
+            int onDemandCap = hasHigherPriorityImmediateDestination ? Math.Max(0, immediateDestinationFreeUnits) : 0;
+            bool onDemandPullAllowed = !isRefrigeratedNet
+                || LiquidFilterRules.CanPullFromRefrigeratedPipeNet(
+                    tankHasRefrigeration,
+                    tankAllowPullOverride,
+                    isOnDemandForImmediateDispense: true);
+
+            if (onDemandPullAllowed && onDemandCap >= minUnits)
+            {
+                int units = Math.Min(Math.Min(tankCanAddUnitsOfNetFluid, netStoredUnits), onDemandCap);
                 return new PipeTransferDecision(PipeTransferDirection.FillFromNet, units);
             }
         }

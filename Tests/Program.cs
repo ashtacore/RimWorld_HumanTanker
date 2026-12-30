@@ -673,8 +673,27 @@ internal static class Program
             isCoolingDown: false, isExcludedPumpBackTarget: false, isRefrigeratedNet: true,
             tankHasRefrigeration: false, tankAllowPullOverride: null, hasHigherPriorityImmediateDestination: true,
             tankExtractableUnitsForNet: 0, tankCanAddUnitsOfNetFluid: 12,
-            netLiveStored: 30f, netAvailableCapacity: 10f, tankFillPriority: 2);
+            netLiveStored: 30f, netAvailableCapacity: 10f, tankFillPriority: 2,
+            immediateDestinationFreeUnits: 5);
         AssertEqual(PipeTransferDirection.FillFromNet, onDemandPull.Direction, "On-demand higher-priority destination unlocks refrigerated pull at Normal tank priority");
+        AssertEqual(5, onDemandPull.UnitsToTransfer, "On-demand refrigerated pull is capped to actual immediate destination free space");
+
+        PipeTransferDecision onDemandBelowMin = PipeNetTransferRules.PlanTransfer(
+            isCoolingDown: false, isExcludedPumpBackTarget: false, isRefrigeratedNet: true,
+            tankHasRefrigeration: false, tankAllowPullOverride: null, hasHigherPriorityImmediateDestination: true,
+            tankExtractableUnitsForNet: 0, tankCanAddUnitsOfNetFluid: 12,
+            netLiveStored: 30f, netAvailableCapacity: 10f, tankFillPriority: 2,
+            immediateDestinationFreeUnits: 1);
+        AssertEqual(PipeTransferDirection.None, onDemandBelowMin.Direction, "On-demand destination with space below minTransferUnits does not trigger pull");
+
+        PipeTransferDecision passiveIgnoresOnDemandCap = PipeNetTransferRules.PlanTransfer(
+            isCoolingDown: false, isExcludedPumpBackTarget: false, isRefrigeratedNet: true,
+            tankHasRefrigeration: true, tankAllowPullOverride: null, hasHigherPriorityImmediateDestination: false,
+            tankExtractableUnitsForNet: 0, tankCanAddUnitsOfNetFluid: 12,
+            netLiveStored: 30f, netAvailableCapacity: 10f, tankFillPriority: 3,
+            immediateDestinationFreeUnits: 0);
+        AssertEqual(PipeTransferDirection.FillFromNet, passiveIgnoresOnDemandCap.Direction, "Independently authorized refrigerated tank fills even with 0 immediate destination space");
+        AssertEqual(12, passiveIgnoresOnDemandCap.UnitsToTransfer, "Independently authorized refrigerated tank fills full tank capacity");
 
         // Full-net and Feeder split-priority: when pump-back is impossible, Dual Tank still fills high-priority chamber B
         PipeTransferDecision fullNetSplitFill = PipeNetTransferRules.PlanTransfer(

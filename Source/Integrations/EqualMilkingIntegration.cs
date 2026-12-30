@@ -24,6 +24,7 @@ public static class EqualMilkingIntegration
 {
     private static readonly Func<CompHasGatherableBodyResource, ThingDef?>? ResourceDefGetter =
         CreateResourceDefGetter();
+    private static Type? _compEquallyMilkableType;
     private static Func<Pawn, Pawn, bool, bool>? _ideoMilkerWillingTo;
 
     public static bool IsPatched { get; private set; }
@@ -48,6 +49,7 @@ public static class EqualMilkingIntegration
         {
             Type? compType = GenTypes.GetTypeInAnyAssembly("EqualMilking.CompEquallyMilkable");
             Type? machineType = GenTypes.GetTypeInAnyAssembly("EqualMilking.Building_Milking");
+            _compEquallyMilkableType = compType;
             if (compType == null || machineType == null)
             {
                 return;
@@ -153,7 +155,7 @@ public static class EqualMilkingIntegration
             return;
         }
 
-        CompMilkable? milkable = targetPawn.TryGetComp<CompMilkable>();
+        CompMilkable? milkable = FindBestMilkableComp(targetPawn);
         if (milkable == null)
         {
             return;
@@ -176,6 +178,23 @@ public static class EqualMilkingIntegration
         {
             __result = false;
         }
+    }
+
+    private static CompMilkable? FindBestMilkableComp(Pawn targetPawn)
+    {
+        if (_compEquallyMilkableType != null && targetPawn.AllComps != null)
+        {
+            for (int i = 0; i < targetPawn.AllComps.Count; i++)
+            {
+                ThingComp comp = targetPawn.AllComps[i];
+                if (comp != null && _compEquallyMilkableType.IsInstanceOfType(comp) && comp is CompMilkable emComp)
+                {
+                    return emComp;
+                }
+            }
+        }
+
+        return targetPawn.TryGetComp<CompMilkable>();
     }
 
     private static void Gathered_Prefix(Pawn doer, object? machine, out IDisposable? __state)
