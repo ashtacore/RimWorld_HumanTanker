@@ -39,12 +39,12 @@ public sealed class WorkGiver_FillTank : WorkGiver_Scanner
             return false;
         }
 
-        if (!LiquidCatalog.IsStorableLiquid(t.def) || !tank.AllowsLiquid(t.def))
+        if (!LiquidCatalog.IsStorableLiquid(t.def) || !tank.AllowsLiquid(t))
         {
             return false;
         }
 
-        if (tank.EstimateCanAddCount(t.def, t.stackCount) <= 0)
+        if (tank.EstimateCanAddCount(t, t.stackCount) <= 0)
         {
             return false;
         }
@@ -66,7 +66,7 @@ public sealed class WorkGiver_FillTank : WorkGiver_Scanner
         }
 
         Job job = JobMaker.MakeJob(HumanTankerJobDefOf.HumanTanker_FillTank, t);
-        int maxForDef = tank.EstimateCanAddCount(t.def, int.MaxValue);
+        int maxForDef = tank.EstimateCanAddCount(t, int.MaxValue);
         int firstTake = System.Math.Min(t.stackCount, maxForDef);
         int remainingUnitsForDef = System.Math.Max(0, maxForDef - firstTake);
         float remainingLitersForDef = remainingUnitsForDef * TankMath.ComputeUnitLiters(t.def.BaseMass);
@@ -87,7 +87,8 @@ public sealed class WorkGiver_FillTank : WorkGiver_Scanner
                     || !other.Spawned
                     || other.IsBurning()
                     || IsThingForbiddenForActor(pawn, other)
-                    || !PrisonExpandedBridge.IsCellAllowed(in sectorCtx, other.Position))
+                    || !PrisonExpandedBridge.IsCellAllowed(in sectorCtx, other.Position)
+                    || !tank.AllowsLiquid(other))
                 {
                     continue;
                 }
@@ -128,7 +129,7 @@ public sealed class WorkGiver_FillTank : WorkGiver_Scanner
     private static bool ShouldPullStackIntoTank(Pawn pawn, Hediff_HumanTank tank, Thing stack)
     {
         StoragePriority currentPriority = StoreUtility.CurrentStoragePriorityOf(stack);
-        StoragePriority targetChamberPriority = tank.GetEffectivePriorityForDef(stack.def);
+        StoragePriority targetChamberPriority = tank.GetEffectivePriorityForThing(stack);
         if (currentPriority < targetChamberPriority)
         {
             return true;

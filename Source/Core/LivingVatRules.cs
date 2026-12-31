@@ -25,9 +25,16 @@ public static class LivingVatRules
         bool sourceIsHostile,
         bool sourceIsActivelyMoving,
         int sourcePriority,
-        int destinationPriority)
+        int destinationPriority,
+        bool sampleIsRotten = false,
+        bool sourceIsDowned = false)
     {
         if (samePawn || !sourceHasTank || sourceIsDead || sourceIsHostile || sourceIsActivelyMoving)
+        {
+            return false;
+        }
+
+        if (sampleIsRotten && !sourceIsDowned)
         {
             return false;
         }

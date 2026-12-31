@@ -15,6 +15,11 @@ public sealed class WorkGiver_DrawFromVat : WorkGiver_Scanner
 
     public override PathEndMode PathEndMode => PathEndMode.Touch;
 
+    public override bool ShouldSkip(Pawn pawn, bool forced = false)
+    {
+        return pawn.IsPrisonerOfColony && !PrisonExpandedBridge.AllowsTankWork(pawn);
+    }
+
     public override IEnumerable<Thing> PotentialWorkThingsGlobal(Pawn pawn)
     {
         Map? map = pawn.Map;
@@ -117,7 +122,7 @@ public sealed class WorkGiver_DrawFromVat : WorkGiver_Scanner
             return null;
         }
 
-        DrawCandidate? candidate = TryFindForChamber(pawn, vatPawn, vatTank.ChamberA, vatTank.GetStoreSettingsForChamber(0), forced);
+        DrawCandidate? candidate = TryFindForChamber(pawn, vatPawn, vatTank, vatTank.ChamberA, vatTank.GetStoreSettingsForChamber(0), forced);
         if (candidate.HasValue)
         {
             return candidate;
@@ -125,7 +130,7 @@ public sealed class WorkGiver_DrawFromVat : WorkGiver_Scanner
 
         if (vatTank.IsDualTank)
         {
-            return TryFindForChamber(pawn, vatPawn, vatTank.ChamberB, vatTank.GetStoreSettingsForChamber(1), forced);
+            return TryFindForChamber(pawn, vatPawn, vatTank, vatTank.ChamberB, vatTank.GetStoreSettingsForChamber(1), forced);
         }
 
         return null;
@@ -134,91 +139,114 @@ public sealed class WorkGiver_DrawFromVat : WorkGiver_Scanner
     private static DrawCandidate? TryFindForChamber(
         Pawn pawn,
         Pawn vatPawn,
+        Hediff_HumanTank vatTank,
         ThingOwner<Thing> chamber,
         StorageSettings chamberSettings,
         bool forced)
     {
-        if (chamber.Count == 0)
-        {
-            return null;
-        }
-
-        Thing sample = chamber[0];
-        if (sample == null || sample.Destroyed)
-        {
-            return null;
-        }
-
-        int carrySpace = pawn.carryTracker.AvailableStackSpace(sample.def);
-        if (carrySpace <= 0)
-        {
-            return null;
-        }
-
-        StoragePriority sourcePriority = chamberSettings.AllowedToAccept(sample.def)
-            ? chamberSettings.Priority
-            : StoragePriority.Unstored;
-
         Faction expectedFaction = pawn.IsPrisonerOfColony ? Faction.OfPlayer : pawn.Faction;
-        if (!PrisonExpandedBridge.TryFindBestBetterStoreCell(
-                sample,
-                pawn,
-                pawn.Map,
-                sourcePriority,
-                expectedFaction,
-                out IntVec3 destCell,
-                needAccurateResult: true))
-        {
-            return null;
-        }
+        bool allowRotten = vatPawn.Downed;
+        Thing? failedFresh = null;
+        Thing? failedRotten = null;
 
-        if (!destCell.IsValid)
-        {
-            return null;
-        }
-
-        SlotGroup? destGroup = destCell.GetSlotGroup(pawn.Map);
-        int destPriority = destGroup != null ? (int)destGroup.Settings.Priority : (int)StoragePriority.Unstored;
-
-        if (!LivingVatRules.CanDrawFromLivingVat(
-                samePawn: false,
-                sourceHasTank: true,
-                sourceIsDead: false,
-                sourceIsHostile: false,
-                sourceIsActivelyMoving: false,
-                sourcePriority: (int)sourcePriority,
-                destinationPriority: destPriority))
-        {
-            return null;
-        }
-
-        if (!pawn.CanReserveAndReach(destCell, PathEndMode.ClosestTouch, Danger.Some, ignoreOtherReservations: forced))
-        {
-            return null;
-        }
-
-        int chamberStored = CountDefInOwner(chamber, sample.def);
-        int cellSpace = destCell.GetItemStackSpaceLeftFor(pawn.Map, sample.def);
-        int count = Math.Min(Math.Min(chamberStored, cellSpace), carrySpace);
-        if (count <= 0)
-        {
-            return null;
-        }
-
-        return new DrawCandidate(vatPawn, destCell, sample.def, count);
-    }
-
-    private static int CountDefInOwner(ThingOwner<Thing> chamber, ThingDef def)
-    {
-        int total = 0;
         for (int i = 0; i < chamber.Count; i++)
         {
-            if (chamber[i] != null && !chamber[i].Destroyed && chamber[i].def == def)
+            Thing sample = chamber[i];
+            if (sample == null || sample.Destroyed || sample.stackCount <= 0)
             {
-                total += chamber[i].stackCount;
+                continue;
             }
+
+            RotStage rotStage = RottableUtility.GetRotStage(sample);
+            bool sampleIsRotten = rotStage != RotStage.Fresh;
+
+            // Mobile tanker pawns handle dumping their own rotten contents via WorkGiver_DispenseTank;
+            // other pawns only draw rotten fluid out of incapacitated/downed living vats.
+            if (!allowRotten && sampleIsRotten)
+            {
+                continue;
+            }
+
+            if (ChamberProbeUtility.MatchesPreviousProbe(sampleIsRotten ? failedRotten : failedFresh, sample, rotStage))
+            {
+                continue;
+            }
+
+            int carrySpace = pawn.carryTracker.AvailableStackSpace(sample.def);
+            if (carrySpace <= 0)
+            {
+                if (sampleIsRotten) failedRotten = sample; else failedFresh = sample;
+                continue;
+            }
+
+            StoragePriority sourcePriority = chamberSettings.AllowedToAccept(sample)
+                ? chamberSettings.Priority
+                : StoragePriority.Unstored;
+
+            if (!PrisonExpandedBridge.TryFindBestBetterStoreCell(
+                    sample,
+                    pawn,
+                    pawn.Map,
+                    sourcePriority,
+                    expectedFaction,
+                    out IntVec3 destCell,
+                    needAccurateResult: true))
+            {
+                if (sampleIsRotten) failedRotten = sample; else failedFresh = sample;
+                continue;
+            }
+
+            if (!destCell.IsValid)
+            {
+                if (sampleIsRotten) failedRotten = sample; else failedFresh = sample;
+                continue;
+            }
+
+            SlotGroup? destGroup = destCell.GetSlotGroup(pawn.Map);
+            if (destGroup == null)
+            {
+                if (sampleIsRotten) failedRotten = sample; else failedFresh = sample;
+                continue;
+            }
+
+            int destPriority = (int)destGroup.Settings.Priority;
+            if (!LivingVatRules.CanDrawFromLivingVat(
+                    samePawn: false,
+                    sourceHasTank: true,
+                    sourceIsDead: false,
+                    sourceIsHostile: false,
+                    sourceIsActivelyMoving: false,
+                    sourcePriority: (int)sourcePriority,
+                    destinationPriority: destPriority,
+                    sampleIsRotten: sampleIsRotten,
+                    sourceIsDowned: vatPawn.Downed))
+            {
+                if (sampleIsRotten) failedRotten = sample; else failedFresh = sample;
+                continue;
+            }
+
+            if (!pawn.CanReserveAndReach(destCell, PathEndMode.ClosestTouch, Danger.Some, ignoreOtherReservations: forced))
+            {
+                if (sampleIsRotten) failedRotten = sample; else failedFresh = sample;
+                continue;
+            }
+
+            int extractable = vatTank.CountExtractableForPriority(
+                sample.def,
+                destGroup.Settings.Priority,
+                destGroup.Settings,
+                allowRotten: allowRotten);
+            int cellSpace = destCell.GetItemStackSpaceLeftFor(pawn.Map, sample.def);
+            int count = Math.Min(Math.Min(extractable, cellSpace), carrySpace);
+            if (count <= 0)
+            {
+                if (sampleIsRotten) failedRotten = sample; else failedFresh = sample;
+                continue;
+            }
+
+            return new DrawCandidate(vatPawn, destCell, sample.def, count);
         }
 
-        return total;
+        return null;
     }
 }

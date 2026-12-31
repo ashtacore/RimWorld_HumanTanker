@@ -39,8 +39,15 @@ public sealed class JobDriver_DrawFromVat : JobDriver
             Pawn? vatPawn = TargetA.Thing as Pawn;
             Hediff_HumanTank? vatTank = TankUtility.TryGetTank(vatPawn);
             ThingDef? targetDef = job.thingDefToCarry;
-            StoragePriority destPriority = GetDestinationPriority();
-            if (vatTank == null || targetDef == null || vatTank.CountExtractableForPriority(targetDef, destPriority) <= 0)
+            StorageSettings? destSettings = GetDestinationSettings(vatPawn, vatTank);
+            if (vatPawn == null || vatTank == null || targetDef == null || destSettings == null)
+            {
+                EndJobWith(JobCondition.Incompletable);
+                return;
+            }
+
+            int extractable = vatTank.CountExtractableForPriority(targetDef, destSettings.Priority, destSettings, allowRotten: vatPawn.Downed);
+            if (extractable <= 0)
             {
                 EndJobWith(JobCondition.Incompletable);
                 return;
@@ -48,7 +55,7 @@ public sealed class JobDriver_DrawFromVat : JobDriver
 
             int takeCount = Math.Min(
                 job.count > 0 ? job.count : targetDef.stackLimit,
-                vatTank.CountExtractableForPriority(targetDef, destPriority));
+                extractable);
             float liters = takeCount * TankMath.ComputeUnitLiters(targetDef.BaseMass);
             int duration = BulkHaulPlanner.ComputeTransferDurationTicks(liters, isPlumbingSourceOrDest: true);
             waitDraw.defaultDuration = duration;
@@ -82,11 +89,19 @@ public sealed class JobDriver_DrawFromVat : JobDriver
                 return;
             }
 
-            StoragePriority destPriority = GetDestinationPriority();
-            int availableInVat = vatTank.CountExtractableForPriority(targetDef, destPriority);
+            StorageSettings? destSettings = GetDestinationSettings(vatPawn, vatTank);
+            if (destSettings == null)
+            {
+                EndJobWith(JobCondition.Incompletable);
+                return;
+            }
+
+            int availableInVat = vatTank.CountExtractableForPriority(targetDef, destSettings.Priority, destSettings, allowRotten: vatPawn.Downed);
             int requested = job.count > 0 ? Math.Min(job.count, availCarry) : availCarry;
             int toExtract = Math.Min(requested, availableInVat);
-            if (toExtract <= 0 || !vatTank.TryExtractLiquidForDestinationPriority(targetDef, toExtract, destPriority, out Thing? extracted) || extracted == null)
+            if (toExtract <= 0
+                || !vatTank.TryExtractLiquidForDestinationPriority(targetDef, toExtract, destSettings.Priority, out Thing? extracted, destSettings, allowRotten: vatPawn.Downed)
+                || extracted == null)
             {
                 EndJobWith(JobCondition.Incompletable);
                 return;
@@ -168,41 +183,42 @@ public sealed class JobDriver_DrawFromVat : JobDriver
             return true;
         }
 
-        StoragePriority destPriority = GetDestinationPriority();
-        if (destPriority == StoragePriority.Unstored || TargetB.Cell.GetItemStackSpaceLeftFor(map, targetDef) <= 0)
+        Pawn? vatPawn = TargetA.Thing as Pawn;
+        Hediff_HumanTank? vatTank = TankUtility.TryGetTank(vatPawn);
+        StorageSettings? destSettings = GetDestinationSettings(vatPawn, vatTank);
+        if (vatPawn == null || vatTank == null || destSettings == null || TargetB.Cell.GetItemStackSpaceLeftFor(map, targetDef) <= 0)
         {
             return true;
         }
 
-        Hediff_HumanTank? vatTank = TankUtility.TryGetTank(TargetA.Thing as Pawn);
-        return vatTank == null || vatTank.CountExtractableForPriority(targetDef, destPriority) <= 0;
+        return vatTank.CountExtractableForPriority(targetDef, destSettings.Priority, destSettings, allowRotten: vatPawn.Downed) <= 0;
     }
 
-    private StoragePriority GetDestinationPriority()
+    private StorageSettings? GetDestinationSettings(Pawn? vatPawn, Hediff_HumanTank? vatTank)
     {
         Map? map = pawn.Map;
-        if (map == null || !TargetB.Cell.IsValid)
+        if (map == null || vatPawn == null || vatTank == null || !TargetB.Cell.IsValid)
         {
-            return StoragePriority.Unstored;
+            return null;
         }
 
         SlotGroup? group = TargetB.Cell.GetSlotGroup(map);
         if (group == null || group.parent == null || !group.parent.HaulDestinationEnabled)
         {
-            return StoragePriority.Unstored;
+            return null;
         }
 
         Faction expectedFaction = pawn.IsPrisonerOfColony ? Faction.OfPlayer : pawn.Faction;
         if (group.parent is Thing parentThing && parentThing.Faction != expectedFaction)
         {
-            return StoragePriority.Unstored;
+            return null;
         }
 
-        if (job.thingDefToCarry != null && !group.Settings.AllowedToAccept(job.thingDefToCarry))
+        if (job.thingDefToCarry != null && !vatTank.HasStoredSampleAcceptedBy(job.thingDefToCarry, group.Settings, allowRotten: vatPawn.Downed))
         {
-            return StoragePriority.Unstored;
+            return null;
         }
 
-        return group.Settings.Priority;
+        return group.Settings;
     }
 }

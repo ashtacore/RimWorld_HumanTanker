@@ -411,7 +411,7 @@ internal static class CaravanProjectionContext
             return false;
         }
 
-        if (!LiquidCatalog.IsStorableLiquid(item.def) || tank.EstimateCanAddCount(item.def, 1) <= 0)
+        if (!LiquidCatalog.IsStorableLiquid(item.def) || tank.EstimateCanAddCount(item, 1) <= 0)
         {
             return false;
         }

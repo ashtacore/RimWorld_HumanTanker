@@ -83,7 +83,7 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
 
     private static Job? TryMakeDispenseJob(Pawn pawn, Hediff_HumanTank tank)
     {
-        Job? job = TryMakeDispenseForChamber(pawn, tank.ChamberA, tank.GetStoreSettingsForChamber(0));
+        Job? job = TryMakeDispenseForChamber(pawn, tank, tank.ChamberA, tank.GetStoreSettingsForChamber(0));
         if (job != null)
         {
             return job;
@@ -91,7 +91,7 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
 
         if (tank.IsDualTank)
         {
-            return TryMakeDispenseForChamber(pawn, tank.ChamberB, tank.GetStoreSettingsForChamber(1));
+            return TryMakeDispenseForChamber(pawn, tank, tank.ChamberB, tank.GetStoreSettingsForChamber(1));
         }
 
         return null;
@@ -99,6 +99,7 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
 
     private static Job? TryMakeDispenseForChamber(
         Pawn pawn,
+        Hediff_HumanTank tank,
         ThingOwner<Thing> chamber,
         StorageSettings settings)
     {
@@ -107,48 +108,77 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
             return null;
         }
 
-        Thing sample = chamber[0];
-        if (sample == null || sample.Destroyed)
+        Thing? failedFresh = null;
+        Thing? failedRotten = null;
+
+        for (int i = 0; i < chamber.Count; i++)
         {
-            return null;
+            Thing sample = chamber[i];
+            if (sample == null || sample.Destroyed || sample.stackCount <= 0)
+            {
+                continue;
+            }
+
+            RotStage rotStage = RottableUtility.GetRotStage(sample);
+            bool sampleIsRotten = rotStage != RotStage.Fresh;
+            if (ChamberProbeUtility.MatchesPreviousProbe(sampleIsRotten ? failedRotten : failedFresh, sample, rotStage))
+            {
+                continue;
+            }
+
+            StoragePriority effectivePriority = settings.AllowedToAccept(sample)
+                ? settings.Priority
+                : StoragePriority.Unstored;
+
+            if (!PrisonExpandedBridge.TryFindBestBetterStoreCell(
+                    sample,
+                    pawn,
+                    pawn.Map,
+                    effectivePriority,
+                    Faction.OfPlayer,
+                    out IntVec3 foundCell,
+                    needAccurateResult: true))
+            {
+                if (sampleIsRotten) failedRotten = sample; else failedFresh = sample;
+                continue;
+            }
+
+            if (!foundCell.IsValid
+                || foundCell.IsForbidden(pawn)
+                || foundCell.ContainsStaticFire(pawn.Map)
+                || !pawn.CanReserveAndReach(foundCell, PathEndMode.ClosestTouch, Danger.Some))
+            {
+                if (sampleIsRotten) failedRotten = sample; else failedFresh = sample;
+                continue;
+            }
+
+            SlotGroup? destGroup = foundCell.GetSlotGroup(pawn.Map);
+            if (destGroup == null)
+            {
+                if (sampleIsRotten) failedRotten = sample; else failedFresh = sample;
+                continue;
+            }
+
+            int extractable = tank.CountExtractableForPriority(
+                sample.def,
+                destGroup.Settings.Priority,
+                destGroup.Settings,
+                allowRotten: true);
+            int cellSpace = foundCell.GetItemStackSpaceLeftFor(pawn.Map, sample.def);
+            int count = Math.Min(extractable, cellSpace);
+            if (count <= 0)
+            {
+                if (sampleIsRotten) failedRotten = sample; else failedFresh = sample;
+                continue;
+            }
+
+            Job job = JobMaker.MakeJob(HumanTankerJobDefOf.HumanTanker_DispenseTank, foundCell);
+            job.thingDefToCarry = sample.def;
+            job.count = count;
+            return job;
         }
 
-        StoragePriority effectivePriority = settings.AllowedToAccept(sample.def)
-            ? settings.Priority
-            : StoragePriority.Unstored;
-
-        if (!PrisonExpandedBridge.TryFindBestBetterStoreCell(
-                sample,
-                pawn,
-                pawn.Map,
-                effectivePriority,
-                Faction.OfPlayer,
-                out IntVec3 foundCell,
-                needAccurateResult: true))
-        {
-            return null;
-        }
-
-        if (!foundCell.IsValid
-            || foundCell.IsForbidden(pawn)
-            || foundCell.ContainsStaticFire(pawn.Map)
-            || !pawn.CanReserveAndReach(foundCell, PathEndMode.ClosestTouch, Danger.Some))
-        {
-            return null;
-        }
-
-        int cellSpace = foundCell.GetItemStackSpaceLeftFor(pawn.Map, sample.def);
-        int chamberStored = CountDefInOwner(chamber, sample.def);
-        int count = Math.Min(chamberStored, cellSpace);
-        if (count <= 0)
-        {
-            return null;
-        }
-
-        Job job = JobMaker.MakeJob(HumanTankerJobDefOf.HumanTanker_DispenseTank, foundCell);
-        job.thingDefToCarry = sample.def;
-        job.count = count;
-        return job;
+        return null;
     }
 
     private static Job? TryMakeFillJob(Pawn pawn, Hediff_HumanTank tank)
@@ -178,7 +208,7 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
                 continue;
             }
 
-            if (!LiquidCatalog.IsStorableLiquid(t.def) || tank.EstimateCanAddCount(t.def, t.stackCount) <= 0)
+            if (!LiquidCatalog.IsStorableLiquid(t.def) || tank.EstimateCanAddCount(t, t.stackCount) <= 0)
             {
                 continue;
             }
@@ -209,7 +239,7 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
         }
 
         Job job = JobMaker.MakeJob(HumanTankerJobDefOf.HumanTanker_FillTank, bestFirst);
-        int maxForDef = tank.EstimateCanAddCount(bestFirst.def, int.MaxValue);
+        int maxForDef = tank.EstimateCanAddCount(bestFirst, int.MaxValue);
         int firstTake = Math.Min(bestFirst.stackCount, maxForDef);
         int remainingUnits = Math.Max(0, maxForDef - firstTake);
         float remainingLiters = remainingUnits * TankMath.ComputeUnitLiters(bestFirst.def.BaseMass);
@@ -230,7 +260,8 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
                     || other.IsBurning()
                     || other.IsForbidden(Faction.OfPlayer)
                     || other.IsForbidden(pawn)
-                    || !PrisonExpandedBridge.IsCellAllowed(in sectorCtx, other.Position))
+                    || !PrisonExpandedBridge.IsCellAllowed(in sectorCtx, other.Position)
+                    || !tank.AllowsLiquid(other))
                 {
                     continue;
                 }
@@ -267,7 +298,7 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
     private static bool ShouldPrisonerPullStack(Pawn pawn, Hediff_HumanTank tank, Thing stack)
     {
         StoragePriority currentPriority = StoreUtility.CurrentStoragePriorityOf(stack);
-        StoragePriority targetChamberPriority = tank.GetEffectivePriorityForDef(stack.def);
+        StoragePriority targetChamberPriority = tank.GetEffectivePriorityForThing(stack);
         if (currentPriority < targetChamberPriority)
         {
             return true;
@@ -286,19 +317,5 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
             && !betterCell.IsForbidden(pawn)
             && !betterCell.ContainsStaticFire(pawn.Map)
             && pawn.CanReach(betterCell, PathEndMode.ClosestTouch, Danger.Some);
-    }
-
-    private static int CountDefInOwner(ThingOwner<Thing> chamber, ThingDef def)
-    {
-        int total = 0;
-        for (int i = 0; i < chamber.Count; i++)
-        {
-            if (chamber[i] != null && !chamber[i].Destroyed && chamber[i].def == def)
-            {
-                total += chamber[i].stackCount;
-            }
-        }
-
-        return total;
     }
 }

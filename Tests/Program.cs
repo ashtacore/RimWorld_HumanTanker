@@ -470,6 +470,8 @@ internal static class Program
         AssertEqual(false, LivingVatRules.CanDrawFromLivingVat(false, true, false, true, false, 2, 4), "Skips hostile tanker");
         AssertEqual(false, LivingVatRules.CanDrawFromLivingVat(false, true, false, false, false, 3, 3), "Equal priority blocked to prevent thrashing");
         AssertEqual(false, LivingVatRules.CanDrawFromLivingVat(false, true, false, false, false, 4, 2), "Lower priority blocked to prevent thrashing");
+        AssertEqual(false, LivingVatRules.CanDrawFromLivingVat(false, true, false, false, false, 0, 1, sampleIsRotten: true, sourceIsDowned: false), "Other pawns do not siphon rotten liquid from a mobile tanker");
+        AssertEqual(true, LivingVatRules.CanDrawFromLivingVat(false, true, false, false, false, 0, 1, sampleIsRotten: true, sourceIsDowned: true), "Colonists can drain rotten liquid from a downed living vat");
     }
 
     private static void TestChemfuelExplosion()

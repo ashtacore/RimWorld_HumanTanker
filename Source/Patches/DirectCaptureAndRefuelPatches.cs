@@ -87,7 +87,7 @@ public static class Patch_GenRecipe_MakeRecipeProducts_DirectCapture
                 && BulkHaulPlanner.ShouldInterceptDirectCapture(
                     hasTank: true,
                     isIngestJob: isIngest,
-                    liquidAllowedByTank: tank.AllowsLiquid(product.def),
+                    liquidAllowedByTank: tank.AllowsLiquid(product),
                     remainingCapacityLiters: tank.RemainingEffectiveCapacityLiters))
             {
                 int originalCount = product.stackCount;
@@ -144,7 +144,7 @@ public static class Patch_GenPlace_DirectCaptureIntercept
         if (tank == null || !BulkHaulPlanner.ShouldInterceptDirectCapture(
                 hasTank: true,
                 isIngestJob: isIngest,
-                liquidAllowedByTank: tank.AllowsLiquid(thing.def),
+                liquidAllowedByTank: tank.AllowsLiquid(thing),
                 remainingCapacityLiters: tank.RemainingEffectiveCapacityLiters))
         {
             return true;

@@ -47,48 +47,103 @@ public sealed class WorkGiver_DispenseTank : WorkGiver
         ThingOwner<Thing> chamber,
         StorageSettings chamberSettings)
     {
-        if (chamber.Count == 0)
-        {
-            return null;
-        }
-
-        Thing sample = chamber[0];
-        if (sample == null || sample.Destroyed)
-        {
-            return null;
-        }
-
-        StoragePriority effectivePriority = chamberSettings.AllowedToAccept(sample.def)
-            ? chamberSettings.Priority
-            : StoragePriority.Unstored;
-
         Faction expectedFaction = pawn.IsPrisonerOfColony ? Faction.OfPlayer : pawn.Faction;
-        if (!PrisonExpandedBridge.TryFindBestBetterStoreCell(
-                sample,
-                pawn,
-                pawn.Map,
-                effectivePriority,
-                expectedFaction,
-                out IntVec3 foundCell,
-                needAccurateResult: true))
+        Thing? failedFresh = null;
+        Thing? failedRotten = null;
+
+        for (int i = 0; i < chamber.Count; i++)
         {
-            return null;
+            Thing sample = chamber[i];
+            if (sample == null || sample.Destroyed || sample.stackCount <= 0)
+            {
+                continue;
+            }
+
+            RotStage rotStage = RottableUtility.GetRotStage(sample);
+            bool sampleIsRotten = rotStage != RotStage.Fresh;
+            if (ChamberProbeUtility.MatchesPreviousProbe(sampleIsRotten ? failedRotten : failedFresh, sample, rotStage))
+            {
+                continue;
+            }
+
+            // Use Thing overload so rotten items rejected by the tank's own filter drop to Unstored
+            // and the tanker pawn automatically dumps them into a rotten-accepting stockpile.
+            StoragePriority effectivePriority = chamberSettings.AllowedToAccept(sample)
+                ? chamberSettings.Priority
+                : StoragePriority.Unstored;
+
+            if (!PrisonExpandedBridge.TryFindBestBetterStoreCell(
+                    sample,
+                    pawn,
+                    pawn.Map,
+                    effectivePriority,
+                    expectedFaction,
+                    out IntVec3 foundCell,
+                    needAccurateResult: true))
+            {
+                if (sampleIsRotten) failedRotten = sample; else failedFresh = sample;
+                continue;
+            }
+
+            if (!foundCell.IsValid || !pawn.CanReserveAndReach(foundCell, PathEndMode.ClosestTouch, Danger.Some))
+            {
+                if (sampleIsRotten) failedRotten = sample; else failedFresh = sample;
+                continue;
+            }
+
+            SlotGroup? destGroup = foundCell.GetSlotGroup(pawn.Map);
+            if (destGroup == null)
+            {
+                if (sampleIsRotten) failedRotten = sample; else failedFresh = sample;
+                continue;
+            }
+
+            int extractable = tank.CountExtractableForPriority(
+                sample.def,
+                destGroup.Settings.Priority,
+                destGroup.Settings,
+                allowRotten: true);
+            int cellSpace = foundCell.GetItemStackSpaceLeftFor(pawn.Map, sample.def);
+            int count = System.Math.Min(extractable, cellSpace);
+            if (count <= 0)
+            {
+                if (sampleIsRotten) failedRotten = sample; else failedFresh = sample;
+                continue;
+            }
+
+            Job job = JobMaker.MakeJob(HumanTankerJobDefOf.HumanTanker_DispenseTank, foundCell);
+            job.thingDefToCarry = sample.def;
+            job.count = count;
+            return job;
         }
 
-        if (!foundCell.IsValid || !pawn.CanReserveAndReach(foundCell, PathEndMode.ClosestTouch, Danger.Some))
+        return null;
+    }
+}
+
+internal static class ChamberProbeUtility
+{
+    public static bool MatchesPreviousProbe(Thing? previous, Thing candidate, RotStage candidateRotStage)
+    {
+        if (previous == null)
         {
-            return null;
+            return false;
         }
 
-        int cellSpace = foundCell.GetItemStackSpaceLeftFor(pawn.Map, sample.def);
-        if (cellSpace <= 0)
+        if (previous.def != candidate.def
+            || previous.Stuff != candidate.Stuff
+            || RottableUtility.GetRotStage(previous) != candidateRotStage)
         {
-            return null;
+            return false;
         }
 
-        Job job = JobMaker.MakeJob(HumanTankerJobDefOf.HumanTanker_DispenseTank, foundCell);
-        job.thingDefToCarry = sample.def;
-        job.count = System.Math.Min(tank.CountStored(sample.def), cellSpace);
-        return job;
+        if (previous.def.useHitPoints && previous.HitPoints != candidate.HitPoints)
+        {
+            return false;
+        }
+
+        bool prevHasQuality = previous.TryGetQuality(out QualityCategory prevQ);
+        bool candHasQuality = candidate.TryGetQuality(out QualityCategory candQ);
+        return prevHasQuality == candHasQuality && (!prevHasQuality || prevQ == candQ);
     }
 }
