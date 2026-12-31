@@ -91,8 +91,8 @@ public sealed class WorkGiver_PipeTransfer : WorkGiver_Scanner
             }
 
             bool coolingDown = !forced && PipeTransferCooldownRegistry.IsCoolingDown(pawn, handle.NetKey);
-            int extractableForNet = tank.CountExtractableForPriority(handle.LiquidDef, netPriority);
-            int totalStoredForNet = forced ? tank.CountStored(handle.LiquidDef) : extractableForNet;
+            int extractableForNet = tank.CountExtractableForPriority(handle.LiquidDef, netPriority, allowRotten: false);
+            int totalStoredForNet = forced ? tank.CountStored(handle.LiquidDef, allowRotten: false) : extractableForNet;
             int tankCanAdd = tank.EstimateCanAddCount(handle.LiquidDef, int.MaxValue);
             StoragePriority fillPriority = tank.GetEffectivePriorityForDef(handle.LiquidDef);
             float liveStored = handle.GetCurrentStored();

@@ -47,48 +47,62 @@ public sealed class WorkGiver_DispenseTank : WorkGiver
         ThingOwner<Thing> chamber,
         StorageSettings chamberSettings)
     {
-        if (chamber.Count == 0)
-        {
-            return null;
-        }
-
-        Thing sample = chamber[0];
-        if (sample == null || sample.Destroyed)
-        {
-            return null;
-        }
-
-        StoragePriority effectivePriority = chamberSettings.AllowedToAccept(sample.def)
-            ? chamberSettings.Priority
-            : StoragePriority.Unstored;
-
         Faction expectedFaction = pawn.IsPrisonerOfColony ? Faction.OfPlayer : pawn.Faction;
-        if (!PrisonExpandedBridge.TryFindBestBetterStoreCell(
-                sample,
-                pawn,
-                pawn.Map,
-                effectivePriority,
-                expectedFaction,
-                out IntVec3 foundCell,
-                needAccurateResult: true))
+        for (int i = 0; i < chamber.Count; i++)
         {
-            return null;
+            Thing sample = chamber[i];
+            if (sample == null || sample.Destroyed || sample.stackCount <= 0)
+            {
+                continue;
+            }
+
+            // Use Thing overload so rotten items rejected by the tank's own filter drop to Unstored
+            // and the tanker pawn automatically dumps them into a rotten-accepting stockpile.
+            StoragePriority effectivePriority = chamberSettings.AllowedToAccept(sample)
+                ? chamberSettings.Priority
+                : StoragePriority.Unstored;
+
+            if (!PrisonExpandedBridge.TryFindBestBetterStoreCell(
+                    sample,
+                    pawn,
+                    pawn.Map,
+                    effectivePriority,
+                    expectedFaction,
+                    out IntVec3 foundCell,
+                    needAccurateResult: true))
+            {
+                continue;
+            }
+
+            if (!foundCell.IsValid || !pawn.CanReserveAndReach(foundCell, PathEndMode.ClosestTouch, Danger.Some))
+            {
+                continue;
+            }
+
+            SlotGroup? destGroup = foundCell.GetSlotGroup(pawn.Map);
+            if (destGroup == null)
+            {
+                continue;
+            }
+
+            int extractable = tank.CountExtractableForPriority(
+                sample.def,
+                destGroup.Settings.Priority,
+                destGroup.Settings,
+                allowRotten: true);
+            int cellSpace = foundCell.GetItemStackSpaceLeftFor(pawn.Map, sample.def);
+            int count = System.Math.Min(extractable, cellSpace);
+            if (count <= 0)
+            {
+                continue;
+            }
+
+            Job job = JobMaker.MakeJob(HumanTankerJobDefOf.HumanTanker_DispenseTank, foundCell);
+            job.thingDefToCarry = sample.def;
+            job.count = count;
+            return job;
         }
 
-        if (!foundCell.IsValid || !pawn.CanReserveAndReach(foundCell, PathEndMode.ClosestTouch, Danger.Some))
-        {
-            return null;
-        }
-
-        int cellSpace = foundCell.GetItemStackSpaceLeftFor(pawn.Map, sample.def);
-        if (cellSpace <= 0)
-        {
-            return null;
-        }
-
-        Job job = JobMaker.MakeJob(HumanTankerJobDefOf.HumanTanker_DispenseTank, foundCell);
-        job.thingDefToCarry = sample.def;
-        job.count = System.Math.Min(tank.CountStored(sample.def), cellSpace);
-        return job;
+        return null;
     }
 }

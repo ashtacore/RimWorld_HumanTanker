@@ -586,53 +586,30 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
         return PlanInsertionForDef(def, requestedCount).TotalAdded;
     }
 
-    public int CountStored(ThingDef? def)
+    public int CountStored(ThingDef? def, bool allowRotten = true)
     {
         if (def == null)
         {
             return 0;
         }
 
-        int total = CountDefInChamber(_chamberA, def);
+        int total = CountDefInChamber(_chamberA, def, allowRotten);
         if (IsDualTank)
         {
-            total += CountDefInChamber(_chamberB, def);
+            total += CountDefInChamber(_chamberB, def, allowRotten);
         }
 
         return total;
     }
 
-    public bool HasStoredSampleAcceptedBy(ThingDef? def, StorageSettings? destinationSettings)
+    public bool HasStoredSampleAcceptedBy(ThingDef? def, StorageSettings? destinationSettings, bool allowRotten = true)
     {
         if (def == null || destinationSettings == null)
         {
             return false;
         }
 
-        StoragePriority destPriority = destinationSettings.Priority;
-        if (GetChamberEffectivePriority(0, def) < destPriority
-            && HasAcceptedSampleInChamber(_chamberA, def, destinationSettings))
-        {
-            return true;
-        }
-
-        return IsDualTank
-            && GetChamberEffectivePriority(1, def) < destPriority
-            && HasAcceptedSampleInChamber(_chamberB, def, destinationSettings);
-    }
-
-    private static bool HasAcceptedSampleInChamber(ThingOwner<Thing> chamber, ThingDef def, StorageSettings destinationSettings)
-    {
-        for (int i = 0; i < chamber.Count; i++)
-        {
-            Thing thing = chamber[i];
-            if (thing != null && !thing.Destroyed && thing.stackCount > 0 && thing.def == def && destinationSettings.AllowedToAccept(thing))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return CountExtractableForPriority(def, destinationSettings.Priority, destinationSettings, allowRotten) > 0;
     }
 
     public ThingDef? FindFirstMatchingFuelDef(ThingFilter? fuelFilter)
@@ -663,20 +640,37 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
         }
 
         SlotGroup? slotGroup = cell.GetSlotGroup(map);
-        if (ChamberALiquidDef != null && (slotGroup == null || slotGroup.Settings.AllowedToAccept(ChamberALiquidDef)))
+        StorageSettings? destSettings = slotGroup?.Settings;
+        ThingDef? foundA = FindFirstDispenseCandidateInChamber(_chamberA, 0, destSettings);
+        if (foundA != null)
         {
-            return ChamberALiquidDef;
+            return foundA;
         }
 
-        if (IsDualTank && ChamberBLiquidDef != null && (slotGroup == null || slotGroup.Settings.AllowedToAccept(ChamberBLiquidDef)))
+        return IsDualTank ? FindFirstDispenseCandidateInChamber(_chamberB, 1, destSettings) : null;
+    }
+
+    private ThingDef? FindFirstDispenseCandidateInChamber(ThingOwner<Thing> chamber, int chamberIndex, StorageSettings? destSettings)
+    {
+        for (int i = 0; i < chamber.Count; i++)
         {
-            return ChamberBLiquidDef;
+            Thing thing = chamber[i];
+            if (thing == null || thing.Destroyed || thing.stackCount <= 0)
+            {
+                continue;
+            }
+
+            if (destSettings == null
+                || IsThingExtractableForDestination(thing, chamberIndex, thing.def, destSettings.Priority, destSettings, allowRotten: true))
+            {
+                return thing.def;
+            }
         }
 
         return null;
     }
 
-    public bool TryExtractLiquid(ThingDef def, int count, out Thing? extracted)
+    public bool TryExtractLiquid(ThingDef def, int count, out Thing? extracted, bool allowRotten = true)
     {
         extracted = null;
         if (def == null || count <= 0)
@@ -684,12 +678,12 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
             return false;
         }
 
-        if (TryExtractFromChamber(_chamberA, def, count, out extracted))
+        if (TryExtractFromChamber(_chamberA, def, count, out extracted, allowRotten: allowRotten))
         {
             return true;
         }
 
-        if (IsDualTank && TryExtractFromChamber(_chamberB, def, count, out extracted))
+        if (IsDualTank && TryExtractFromChamber(_chamberB, def, count, out extracted, allowRotten: allowRotten))
         {
             return true;
         }
@@ -697,22 +691,21 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
         return false;
     }
 
-    public int CountExtractableForPriority(ThingDef? def, StoragePriority destinationPriority)
+    public int CountExtractableForPriority(
+        ThingDef? def,
+        StoragePriority destinationPriority,
+        StorageSettings? destinationSettings = null,
+        bool allowRotten = true)
     {
         if (def == null)
         {
             return 0;
         }
 
-        int total = 0;
-        if (GetChamberEffectivePriority(0, def) < destinationPriority)
+        int total = CountExtractableInChamber(_chamberA, 0, def, destinationPriority, destinationSettings, allowRotten);
+        if (IsDualTank)
         {
-            total += CountDefInChamber(_chamberA, def);
-        }
-
-        if (IsDualTank && GetChamberEffectivePriority(1, def) < destinationPriority)
-        {
-            total += CountDefInChamber(_chamberB, def);
+            total += CountExtractableInChamber(_chamberB, 1, def, destinationPriority, destinationSettings, allowRotten);
         }
 
         return total;
@@ -722,7 +715,9 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
         ThingDef def,
         int count,
         StoragePriority destinationPriority,
-        out Thing? extracted)
+        out Thing? extracted,
+        StorageSettings? destinationSettings = null,
+        bool allowRotten = true)
     {
         extracted = null;
         if (def == null || count <= 0)
@@ -730,51 +725,167 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
             return false;
         }
 
-        StoragePriority prioA = GetChamberEffectivePriority(0, def);
-        bool canA = prioA < destinationPriority && CountDefInChamber(_chamberA, def) > 0;
+        bool canA = TryGetLowestMatchingChamberPriority(_chamberA, 0, def, destinationPriority, destinationSettings, allowRotten, out StoragePriority prioA);
 
         if (!IsDualTank)
         {
-            return canA && TryExtractFromChamber(_chamberA, def, count, out extracted);
+            return canA && TryExtractMatchingFromChamber(_chamberA, 0, def, count, destinationPriority, destinationSettings, allowRotten, out extracted);
         }
 
-        StoragePriority prioB = GetChamberEffectivePriority(1, def);
-        bool canB = prioB < destinationPriority && CountDefInChamber(_chamberB, def) > 0;
+        bool canB = TryGetLowestMatchingChamberPriority(_chamberB, 1, def, destinationPriority, destinationSettings, allowRotten, out StoragePriority prioB);
 
         if (canA && canB)
         {
-            // Drain the lower-priority (or disallowed) chamber first to avoid thrashing
+            // Drain the lower-priority (or disallowed/rotten) chamber first to avoid thrashing
             return prioB < prioA
-                ? TryExtractFromChamber(_chamberB, def, count, out extracted)
-                : TryExtractFromChamber(_chamberA, def, count, out extracted);
+                ? TryExtractMatchingFromChamber(_chamberB, 1, def, count, destinationPriority, destinationSettings, allowRotten, out extracted)
+                : TryExtractMatchingFromChamber(_chamberA, 0, def, count, destinationPriority, destinationSettings, allowRotten, out extracted);
         }
 
         if (canA)
         {
-            return TryExtractFromChamber(_chamberA, def, count, out extracted);
+            return TryExtractMatchingFromChamber(_chamberA, 0, def, count, destinationPriority, destinationSettings, allowRotten, out extracted);
         }
 
         if (canB)
         {
-            return TryExtractFromChamber(_chamberB, def, count, out extracted);
+            return TryExtractMatchingFromChamber(_chamberB, 1, def, count, destinationPriority, destinationSettings, allowRotten, out extracted);
         }
 
         return false;
     }
 
-    private StoragePriority GetChamberEffectivePriority(int chamberIndex, ThingDef def)
+    private StoragePriority GetChamberEffectivePriority(int chamberIndex, Thing thing)
     {
         StorageSettings settings = GetStoreSettingsForChamber(chamberIndex);
-        return settings.AllowedToAccept(def) ? settings.Priority : StoragePriority.Unstored;
+        return settings.AllowedToAccept(thing) ? settings.Priority : StoragePriority.Unstored;
     }
 
-    private static bool TryExtractFromChamber(ThingOwner<Thing> chamber, ThingDef def, int count, out Thing? extracted)
+    private bool IsThingExtractableForDestination(
+        Thing thing,
+        int chamberIndex,
+        ThingDef def,
+        StoragePriority destinationPriority,
+        StorageSettings? destinationSettings,
+        bool allowRotten)
+    {
+        if (thing == null || thing.Destroyed || thing.stackCount <= 0 || thing.def != def)
+        {
+            return false;
+        }
+
+        if (!allowRotten && RottableUtility.GetRotStage(thing) != RotStage.Fresh)
+        {
+            return false;
+        }
+
+        if (GetChamberEffectivePriority(chamberIndex, thing) >= destinationPriority)
+        {
+            return false;
+        }
+
+        return destinationSettings == null || destinationSettings.AllowedToAccept(thing);
+    }
+
+    private int CountExtractableInChamber(
+        ThingOwner<Thing> chamber,
+        int chamberIndex,
+        ThingDef def,
+        StoragePriority destinationPriority,
+        StorageSettings? destinationSettings,
+        bool allowRotten)
+    {
+        int total = 0;
+        for (int i = 0; i < chamber.Count; i++)
+        {
+            Thing thing = chamber[i];
+            if (IsThingExtractableForDestination(thing, chamberIndex, def, destinationPriority, destinationSettings, allowRotten))
+            {
+                total += thing.stackCount;
+            }
+        }
+
+        return total;
+    }
+
+    private bool TryGetLowestMatchingChamberPriority(
+        ThingOwner<Thing> chamber,
+        int chamberIndex,
+        ThingDef def,
+        StoragePriority destinationPriority,
+        StorageSettings? destinationSettings,
+        bool allowRotten,
+        out StoragePriority lowestPriority)
+    {
+        bool found = false;
+        lowestPriority = StoragePriority.Critical;
+        for (int i = 0; i < chamber.Count; i++)
+        {
+            Thing thing = chamber[i];
+            if (!IsThingExtractableForDestination(thing, chamberIndex, def, destinationPriority, destinationSettings, allowRotten))
+            {
+                continue;
+            }
+
+            StoragePriority prio = GetChamberEffectivePriority(chamberIndex, thing);
+            if (!found || prio < lowestPriority)
+            {
+                lowestPriority = prio;
+                found = true;
+            }
+        }
+
+        return found;
+    }
+
+    private bool TryExtractMatchingFromChamber(
+        ThingOwner<Thing> chamber,
+        int chamberIndex,
+        ThingDef def,
+        int count,
+        StoragePriority destinationPriority,
+        StorageSettings? destinationSettings,
+        bool allowRotten,
+        out Thing? extracted)
+    {
+        extracted = null;
+        for (int i = chamber.Count - 1; i >= 0; i--)
+        {
+            Thing thing = chamber[i];
+            if (!IsThingExtractableForDestination(thing, chamberIndex, def, destinationPriority, destinationSettings, allowRotten))
+            {
+                continue;
+            }
+
+            int toTake = Math.Min(count, thing.stackCount);
+            if (toTake == thing.stackCount)
+            {
+                chamber.Remove(thing);
+                extracted = thing;
+            }
+            else
+            {
+                extracted = thing.SplitOff(toTake);
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool TryExtractFromChamber(ThingOwner<Thing> chamber, ThingDef def, int count, out Thing? extracted, bool allowRotten = true)
     {
         extracted = null;
         for (int i = chamber.Count - 1; i >= 0; i--)
         {
             Thing thing = chamber[i];
             if (thing == null || thing.Destroyed || thing.def != def || thing.stackCount <= 0)
+            {
+                continue;
+            }
+
+            if (!allowRotten && RottableUtility.GetRotStage(thing) != RotStage.Fresh)
             {
                 continue;
             }
@@ -1369,16 +1480,23 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
         return false;
     }
 
-    private static int CountDefInChamber(ThingOwner<Thing> chamber, ThingDef defToCount)
+    private static int CountDefInChamber(ThingOwner<Thing> chamber, ThingDef defToCount, bool allowRotten = true)
     {
         int total = 0;
         for (int i = 0; i < chamber.Count; i++)
         {
             Thing thing = chamber[i];
-            if (thing != null && !thing.Destroyed && thing.def == defToCount)
+            if (thing == null || thing.Destroyed || thing.def != defToCount)
             {
-                total += thing.stackCount;
+                continue;
             }
+
+            if (!allowRotten && RottableUtility.GetRotStage(thing) != RotStage.Fresh)
+            {
+                continue;
+            }
+
+            total += thing.stackCount;
         }
 
         return total;

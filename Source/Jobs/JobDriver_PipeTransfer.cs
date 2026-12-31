@@ -265,8 +265,8 @@ public sealed class JobDriver_PumpToPipeNet : JobDriver
 
             StoragePriority netPriority = (StoragePriority)PipeNetTransferRules.DefaultPipeNetImplicitPriority;
             int stored = job.playerForced
-                ? tank.CountStored(handle.LiquidDef)
-                : tank.CountExtractableForPriority(handle.LiquidDef, netPriority);
+                ? tank.CountStored(handle.LiquidDef, allowRotten: false)
+                : tank.CountExtractableForPriority(handle.LiquidDef, netPriority, allowRotten: false);
             int netFree = (int)MathF.Floor(handle.GetAvailableCapacity());
             int transfer = Math.Min(job.count > 0 ? Math.Min(job.count, stored) : stored, netFree);
             if (transfer <= 0)
@@ -299,8 +299,8 @@ public sealed class JobDriver_PumpToPipeNet : JobDriver
 
             StoragePriority netPriority = (StoragePriority)PipeNetTransferRules.DefaultPipeNetImplicitPriority;
             int stored = job.playerForced
-                ? tank.CountStored(handle.LiquidDef)
-                : tank.CountExtractableForPriority(handle.LiquidDef, netPriority);
+                ? tank.CountStored(handle.LiquidDef, allowRotten: false)
+                : tank.CountExtractableForPriority(handle.LiquidDef, netPriority, allowRotten: false);
             int netFree = (int)MathF.Floor(handle.GetAvailableCapacity());
             int toPump = Math.Min(job.count > 0 ? Math.Min(job.count, stored) : stored, netFree);
             if (toPump <= 0)
@@ -315,10 +315,10 @@ public sealed class JobDriver_PumpToPipeNet : JobDriver
             int remaining = toPump;
             while (remaining > 0)
             {
-                bool got = tank.TryExtractLiquidForDestinationPriority(handle.LiquidDef, remaining, netPriority, out Thing? extracted);
+                bool got = tank.TryExtractLiquidForDestinationPriority(handle.LiquidDef, remaining, netPriority, out Thing? extracted, allowRotten: false);
                 if ((!got || extracted == null) && job.playerForced)
                 {
-                    got = tank.TryExtractLiquid(handle.LiquidDef, remaining, out extracted);
+                    got = tank.TryExtractLiquid(handle.LiquidDef, remaining, out extracted, allowRotten: false);
                 }
 
                 if (!got || extracted == null)
@@ -396,8 +396,8 @@ public sealed class JobDriver_PumpToPipeNet : JobDriver
 
         StoragePriority netPriority = (StoragePriority)PipeNetTransferRules.DefaultPipeNetImplicitPriority;
         int stored = job.playerForced
-            ? tank.CountStored(handle.LiquidDef)
-            : tank.CountExtractableForPriority(handle.LiquidDef, netPriority);
+            ? tank.CountStored(handle.LiquidDef, allowRotten: false)
+            : tank.CountExtractableForPriority(handle.LiquidDef, netPriority, allowRotten: false);
         return stored <= 0 || handle.GetAvailableCapacity() < 1f;
     }
 }

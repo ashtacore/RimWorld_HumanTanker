@@ -77,12 +77,18 @@ public sealed class JobDriver_DispenseTank : JobDriver
                 return;
             }
 
-            int remaining = ComputeDispenseCount(tank, targetDef, map, TargetA.Cell, job.count);
-            StoragePriority destPriority = GetCellPriority(map, TargetA.Cell, targetDef, tank);
+            StorageSettings? destSettings = GetDestinationSettings(map, TargetA.Cell, targetDef, tank);
+            if (destSettings == null)
+            {
+                return;
+            }
+
+            int remaining = ComputeDispenseCount(tank, targetDef, map, TargetA.Cell, job.count, destSettings);
+            StoragePriority destPriority = destSettings.Priority;
             while (remaining > 0)
             {
                 int batch = Math.Min(remaining, targetDef.stackLimit);
-                if (!tank.TryExtractLiquidForDestinationPriority(targetDef, batch, destPriority, out Thing? extracted) || extracted == null)
+                if (!tank.TryExtractLiquidForDestinationPriority(targetDef, batch, destPriority, out Thing? extracted, destSettings, allowRotten: true) || extracted == null)
                 {
                     break;
                 }
@@ -124,20 +130,20 @@ public sealed class JobDriver_DispenseTank : JobDriver
 
         bool forbidden = TargetA.Cell.IsForbidden(pawn)
             || (pawn.IsPrisonerOfColony && !PrisonExpandedBridge.IsCellAllowedForPrisoner(pawn, TargetA.Cell));
-        StoragePriority destPriority = GetCellPriority(map, TargetA.Cell, targetDef, tank);
-        int available = ComputeDispenseCount(tank, targetDef, map, TargetA.Cell, job.count, destPriority);
+        StorageSettings? destSettings = GetDestinationSettings(map, TargetA.Cell, targetDef, tank);
+        int available = ComputeDispenseCount(tank, targetDef, map, TargetA.Cell, job.count, destSettings);
 
         return !TankJobGuardRules.IsDispenseDestinationValidMidJob(
             cellIsValid: TargetA.Cell.IsValid,
             isForbiddenForActor: forbidden,
             hasStaticFire: TargetA.Cell.ContainsStaticFire(map),
-            destinationAcceptsFluid: destPriority != StoragePriority.Unstored && !HasStorageBlockerAt(TargetA.Cell, map),
+            destinationAcceptsFluid: destSettings != null && !HasStorageBlockerAt(TargetA.Cell, map),
             dispenseUnitsAvailable: available);
     }
 
     private int ComputeDispenseCount(Hediff_HumanTank tank, ThingDef def, Map map, IntVec3 cell, int jobCount)
     {
-        return ComputeDispenseCount(tank, def, map, cell, jobCount, GetCellPriority(map, cell, def, tank));
+        return ComputeDispenseCount(tank, def, map, cell, jobCount, GetDestinationSettings(map, cell, def, tank));
     }
 
     private static int ComputeDispenseCount(
@@ -146,14 +152,14 @@ public sealed class JobDriver_DispenseTank : JobDriver
         Map map,
         IntVec3 cell,
         int jobCount,
-        StoragePriority destPriority)
+        StorageSettings? destSettings)
     {
-        if (destPriority == StoragePriority.Unstored)
+        if (destSettings == null || destSettings.Priority == StoragePriority.Unstored)
         {
             return 0;
         }
 
-        int stored = tank.CountExtractableForPriority(def, destPriority);
+        int stored = tank.CountExtractableForPriority(def, destSettings.Priority, destSettings, allowRotten: true);
         if (stored <= 0)
         {
             return 0;
@@ -164,26 +170,26 @@ public sealed class JobDriver_DispenseTank : JobDriver
         return Math.Min(cap, Math.Max(0, cellSpace));
     }
 
-    private StoragePriority GetCellPriority(Map map, IntVec3 cell, ThingDef def, Hediff_HumanTank tank)
+    private StorageSettings? GetDestinationSettings(Map map, IntVec3 cell, ThingDef def, Hediff_HumanTank tank)
     {
         SlotGroup? group = cell.GetSlotGroup(map);
         if (group == null || group.parent == null || !group.parent.HaulDestinationEnabled)
         {
-            return StoragePriority.Unstored;
+            return null;
         }
 
         Faction expectedFaction = pawn.IsPrisonerOfColony ? Faction.OfPlayer : pawn.Faction;
         if (group.parent is Thing parentThing && parentThing.Faction != expectedFaction)
         {
-            return StoragePriority.Unstored;
+            return null;
         }
 
-        if (!tank.HasStoredSampleAcceptedBy(def, group.Settings))
+        if (!tank.HasStoredSampleAcceptedBy(def, group.Settings, allowRotten: true))
         {
-            return StoragePriority.Unstored;
+            return null;
         }
 
-        return group.Settings.Priority;
+        return group.Settings;
     }
 
     private static bool HasStorageBlockerAt(IntVec3 cell, Map map)
