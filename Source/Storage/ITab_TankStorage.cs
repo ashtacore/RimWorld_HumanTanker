@@ -20,8 +20,17 @@ public sealed class ITab_TankStorage : ITab
 
     public ITab_TankStorage()
     {
-        size = new Vector2(360f, 540f);
+        size = new Vector2(360f, 480f);
         labelKey = "HumanTanker_TabStorage";
+    }
+
+    protected override void UpdateSize()
+    {
+        base.UpdateSize();
+        // Reserve 30px for the inspect tab strip plus 12px top screen margin so the tab never clips
+        // off-screen at 720p or alongside taller inspect panes such as RimHUD.
+        float availableHeight = PaneTopY - 42f;
+        size = new Vector2(360f, Mathf.Clamp(availableHeight, 320f, 520f));
     }
 
     public override bool IsVisible
@@ -172,27 +181,33 @@ public sealed class ITab_TankStorage : ITab
 
             // Refrigerated PipeNet pull toggle (default ON for Refrigerated Tank, default OFF otherwise; always toggleable)
             bool allowPull = tank.EffectiveAllowPullFromRefrigeratedNet;
+            Rect pullRect = new(rect.x, y, rect.width, 22f);
             string pullLabel = tank.HasRefrigeration
-                ? "Allow pulling from refrigerated PipeNets (refrigerated)"
-                : "Allow pulling from refrigerated PipeNets";
-            Widgets.CheckboxLabeled(new Rect(rect.x, y, rect.width, 22f), pullLabel, ref allowPull);
+                ? "Pull from refrigerated PipeNets (chilled)"
+                : "Pull from refrigerated PipeNets";
+            Widgets.CheckboxLabeled(pullRect, pullLabel, ref allowPull);
+            TooltipHandler.TipRegion(pullRect, tank.HasRefrigeration
+                ? "Refrigerated tank: safely pulls from refrigerated PipeNets by default."
+                : "Unrefrigerated tank: disabled by default to prevent pulling chilled fluid that will spoil in an unrefrigerated tank.");
             if (allowPull != tank.EffectiveAllowPullFromRefrigeratedNet)
             {
                 tank.AllowPullFromRefrigeratedNetOverride = allowPull;
             }
 
-            y += 26f;
+            y += 24f;
 
-            // Liquid filter tree (guarded against stale Stack Gap cache)
+            // Liquid filter tree (guarded against stale Stack Gap cache; hide irrelevant HP/quality sliders)
             StackGapGuard.ClearStaleStackGapCache();
-            Rect filterRect = new(rect.x, y, rect.width, rect.yMax - y);
+            Rect filterRect = new(rect.x, y, rect.width, Mathf.Max(80f, rect.yMax - y));
             ThingFilterUI.UIState state = _selectedChamberIndex == 1 ? _filterStateB : _filterStateA;
             ThingFilterUI.DoThingFilterConfigWindow(
                 filterRect,
                 state,
                 activeSettings.filter,
                 LiquidCatalog.ParentFilter,
-                openMask: 8);
+                openMask: 8,
+                forceHideHitPointsConfig: true,
+                forceHideQualityConfig: true);
         }
         finally
         {
