@@ -94,73 +94,80 @@ internal static class TankerWorkAffinity
         float bestDistSq = float.MaxValue;
 
         TankUtility.FillMapTankers(map, MapTankersScratch);
-        for (int i = 0; i < MapTankersScratch.Count; i++)
+        try
         {
-            Pawn other = MapTankersScratch[i];
-            if (other == candidate
-                || !other.IsFreeColonist
-                || other.Dead
-                || other.Downed
-                || other.Drafted
-                || other.InMentalState
-                || other.InBed()
-                || !other.Awake()
-                || (other.jobs?.jobQueue?.Count ?? 0) > 0)
+            for (int i = 0; i < MapTankersScratch.Count; i++)
             {
-                continue;
-            }
+                Pawn other = MapTankersScratch[i];
+                if (other == candidate
+                    || !other.IsFreeColonist
+                    || other.Dead
+                    || other.Downed
+                    || other.Drafted
+                    || other.InMentalState
+                    || other.InBed()
+                    || !other.Awake()
+                    || (other.jobs?.jobQueue?.Count ?? 0) > 0)
+                {
+                    continue;
+                }
 
-            if (other.workSettings is not { EverWork: true } || !IsIdleOrWandering(other))
-            {
-                continue;
-            }
+                if (other.workSettings is not { EverWork: true } || !IsIdleOrWandering(other))
+                {
+                    continue;
+                }
 
-            if (other.WorkTypeIsDisabled(workType))
-            {
-                continue;
-            }
+                if (other.WorkTypeIsDisabled(workType))
+                {
+                    continue;
+                }
 
-            if (workGiver != null
-                && (other.WorkTagIsDisabled(workGiver.def.workTags)
-                    || workGiver.MissingRequiredCapacity(other) != null))
-            {
-                continue;
-            }
+                if (workGiver != null
+                    && (other.WorkTagIsDisabled(workGiver.def.workTags)
+                        || workGiver.MissingRequiredCapacity(other) != null))
+                {
+                    continue;
+                }
 
-            int otherPriority = other.workSettings.GetPriority(workType);
-            if (!TankerWorkPriorityRules.TankerHasEqualOrHigherPriority(candidatePriority, otherPriority))
-            {
-                continue;
-            }
+                int otherPriority = other.workSettings.GetPriority(workType);
+                if (!TankerWorkPriorityRules.TankerHasEqualOrHigherPriority(candidatePriority, otherPriority))
+                {
+                    continue;
+                }
 
-            Hediff_HumanTank? otherTank = TankUtility.TryGetTank(other);
-            if (otherTank == null || !tankerMatches(other, otherTank))
-            {
-                continue;
-            }
+                Hediff_HumanTank? otherTank = TankUtility.TryGetTank(other);
+                if (otherTank == null || !tankerMatches(other, otherTank))
+                {
+                    continue;
+                }
 
-            if (target.IsForbidden(other))
-            {
-                continue;
-            }
+                if (target.IsForbidden(other))
+                {
+                    continue;
+                }
 
-            float distSq = (other.Position - target.Position).LengthHorizontalSquared;
-            if (distSq > TankerWorkPriorityRules.DefaultMaxDeferralRadiusSquared)
-            {
-                continue;
-            }
+                float distSq = (other.Position - target.Position).LengthHorizontalSquared;
+                if (distSq > TankerWorkPriorityRules.DefaultMaxDeferralRadiusSquared)
+                {
+                    continue;
+                }
 
-            if (!other.CanReach(target, PathEndMode.Touch, Danger.Some))
-            {
-                continue;
-            }
+                if (!other.CanReach(target, PathEndMode.Touch, Danger.Some))
+                {
+                    continue;
+                }
 
-            foundTanker = true;
-            if (otherPriority < bestTankerPriority || (otherPriority == bestTankerPriority && distSq < bestDistSq))
-            {
-                bestTankerPriority = otherPriority;
-                bestDistSq = distSq;
+                foundTanker = true;
+                if (otherPriority < bestTankerPriority || (otherPriority == bestTankerPriority && distSq < bestDistSq))
+                {
+                    bestTankerPriority = otherPriority;
+                    bestDistSq = distSq;
+                }
             }
+        }
+        finally
+        {
+            MapTankersScratch.Clear();
         }
 
         bool defer = TankerWorkPriorityRules.ShouldDeferToMatchedTanker(

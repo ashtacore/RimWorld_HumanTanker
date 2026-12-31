@@ -1333,8 +1333,18 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
 
         if (Scribe.mode == LoadSaveMode.PostLoadInit)
         {
-            _isRemoved = false;
-            TankUtility.RegisterTank(this);
+            // Hediff_Implant.ExposeData (via base.ExposeData) removes orphan implants with Part == null
+            // directly from hediffSet.hediffs without calling PostRemoved(); only register if still attached.
+            if (Part != null && pawn?.health?.hediffSet?.hediffs.Contains(this) == true)
+            {
+                _isRemoved = false;
+                TankUtility.RegisterTank(this);
+            }
+            else
+            {
+                _isRemoved = true;
+                TankUtility.UnregisterTank(this);
+            }
         }
     }
 

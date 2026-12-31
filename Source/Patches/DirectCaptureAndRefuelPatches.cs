@@ -260,7 +260,14 @@ public static class Patch_RefuelWorkGiverUtility_CanRefuel
         IntVec3 origin = t.Position;
 
         TankUtility.FillMapTankers(pawn.Map, MapTankersScratch);
-        ScanVatListForFuel(MapTankersScratch, pawn, comp, needed, forced, origin, ref bestVat, ref bestDistSq);
+        try
+        {
+            ScanVatListForFuel(MapTankersScratch, pawn, comp, needed, forced, origin, ref bestVat, ref bestDistSq);
+        }
+        finally
+        {
+            MapTankersScratch.Clear();
+        }
 
         return bestVat;
     }

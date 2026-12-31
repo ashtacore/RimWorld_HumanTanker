@@ -41,7 +41,14 @@ internal static class DirectTankFeedHelper
         IntVec3 origin = hungryPawn.Position;
 
         TankUtility.FillMapTankers(map, MapTankersScratch);
-        CheckPawnList(MapTankersScratch, hungryPawn, origin, careIfNotAcceptableForTitle, maxDistanceSquared, ref bestTanker, ref selectedFoodDef, ref bestOptimality);
+        try
+        {
+            CheckPawnList(MapTankersScratch, hungryPawn, origin, careIfNotAcceptableForTitle, maxDistanceSquared, ref bestTanker, ref selectedFoodDef, ref bestOptimality);
+        }
+        finally
+        {
+            MapTankersScratch.Clear();
+        }
 
         return bestTanker;
     }

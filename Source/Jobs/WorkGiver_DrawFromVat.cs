@@ -28,7 +28,7 @@ public sealed class WorkGiver_DrawFromVat : WorkGiver_Scanner
     public override IEnumerable<Thing> PotentialWorkThingsGlobal(Pawn pawn)
     {
         Map? map = pawn?.Map;
-        if (map == null || !TankUtility.HasAnyTankOnMap(map))
+        if (map == null || !TankUtility.HasAnyTanks)
         {
             yield break;
         }

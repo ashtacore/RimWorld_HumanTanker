@@ -78,14 +78,9 @@ public static class TankUtility
         if (id >= 0)
         {
             EnsureRegistryGame();
-            if (TanksByPawnId.Count == 0)
-            {
-                return null;
-            }
-
             if (TanksByPawnId.TryGetValue(id, out Hediff_HumanTank? cached))
             {
-                if (!cached.IsRemoved && ReferenceEquals(cached.pawn, pawn) && !pawn.Destroyed)
+                if (IsTankStillAttached(pawn, cached))
                 {
                     return cached;
                 }
@@ -93,20 +88,41 @@ public static class TankUtility
                 TanksByPawnId.Remove(id);
             }
 
-            return null;
+            // During save loading (LoadingVars / ResolvingCrossRefs / PostLoadInit), another IExposable
+            // (such as JobDriver_FeedFromTanker) may query a tanker before that tanker's Hediff_HumanTank
+            // finishes PostLoadInit. Fall back to scanning hediffs only while Scribe is loading (zero cost during play).
+            if (Scribe.mode == LoadSaveMode.Inactive)
+            {
+                return null;
+            }
         }
 
-        // Fallback only for uninitialized pawns without an assigned thingIDNumber
         List<Hediff> hediffs = pawn.health.hediffSet.hediffs;
         for (int i = 0; i < hediffs.Count; i++)
         {
-            if (hediffs[i] is Hediff_HumanTank tank)
+            if (hediffs[i] is Hediff_HumanTank tank && !tank.IsRemoved)
             {
+                if (id >= 0 && tank.Part != null && !pawn.Destroyed)
+                {
+                    TanksByPawnId[id] = tank;
+                }
+
                 return tank;
             }
         }
 
         return null;
+    }
+
+    private static bool IsTankStillAttached(Pawn pawn, Hediff_HumanTank tank)
+    {
+        if (tank.IsRemoved || !ReferenceEquals(tank.pawn, pawn) || pawn.Destroyed)
+        {
+            return false;
+        }
+
+        List<Hediff>? hediffs = pawn.health?.hediffSet?.hediffs;
+        return hediffs != null && hediffs.Contains(tank);
     }
 
     public static bool HasTank(Pawn? pawn) => TryGetTank(pawn) != null;
@@ -134,7 +150,7 @@ public static class TankUtility
         {
             Hediff_HumanTank tank = kvp.Value;
             Pawn? p = tank.pawn;
-            if (tank.IsRemoved || p == null || p.Destroyed)
+            if (p == null || !IsTankStillAttached(p, tank))
             {
                 StaleIdScratch.Add(kvp.Key);
                 continue;
@@ -174,7 +190,7 @@ public static class TankUtility
         {
             Hediff_HumanTank tank = kvp.Value;
             Pawn? p = tank.pawn;
-            if (tank.IsRemoved || p == null || p.Destroyed)
+            if (p == null || !IsTankStillAttached(p, tank))
             {
                 StaleIdScratch.Add(kvp.Key);
                 continue;
