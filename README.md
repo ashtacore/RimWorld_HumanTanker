@@ -1,47 +1,141 @@
+<p align="center">
+  <img src="HumanTanker/About/Preview.png" alt="Human Tanker — RimWorld 1.7 Mod Preview" width="900">
+</p>
+
 # Human Tanker
 
-A **RimWorld 1.7** mod that lets colonists and prisoners serve as living liquid storage tanks—carrying chemfuel, milk, nutrient paste, wort/beer, hemogen, and other storable fluids directly inside cybernetic stomach implants, with soft integrations for popular plumbing, milking, and prisoner-work mods.
+**Turn colonists and prisoners into living, pressurized liquid storage tanks.**
 
-Track active roadmap tasks and progress on the [Human Tanker GitHub Project](https://github.com/users/ashtacore/projects/11) and [Issues](https://github.com/ashtacore/RimWorld_HumanTanker/issues).
+Why haul chemfuel, milk, nutrient paste, wort, beer, or hemogen one awkward armload at a time when your colonists have perfectly good abdominal cavities going to waste? **Human Tanker** adds cybernetic stomach reservoirs, five stackable bionic/prosthetic attachments, live pressurized hose transfers, caravan packing forecasts, and zero-dependency soft integrations for popular RimWorld 1.7 plumbing, milking, storage, and prisoner mods.
 
-## Features (Planned)
+> **RimWorld 1.7** · Requires only **Harmony** · Safe to add mid-save · Ready-to-paste Steam BBCode in [`docs/STEAM_WORKSHOP.bbcode`](docs/STEAM_WORKSHOP.bbcode)
 
-### Implants & Modular Attachments
-- **Basic Tank** *(Prosthetics)*: Installed on the `Stomach` (replacing part of the digestive cavity). Uses a mass/volume capacity model (Liters) so fluids like Chemfuel, Milk, Nutrient Paste, Wort, Beer, and Hemogen scale naturally. Lowers non-autofeed nutrition efficiency by 15% and adjusts movement speed dynamically by fill percentage (`+15%` empty → `-40%` full by default, all configurable).
-- **Dual Tank** *(Bionics)*: Doubles capacity with two independent chambers (or linked for 2× of a single fluid). Offered as **Left Kidney** or **Right Kidney** surgery options—occupies an already-missing kidney slot or cleanly harvests the natural kidney for reuse (blocked if removing it would leave zero kidneys).
-- **Auto-Feed Module**: Automatically feeds the pawn from nutritious tank contents as needed, bypassing the `-15%` feeding efficiency penalty while preserving `CompIngredients` and ideology rules.
-- **Refrigeration Unit**: Prevents perishable tank contents from rotting at the cost of shifting the pawn's comfortable temperature band upward (requiring warmer rooms/gear).
-- **Compression Valve**: Doubles tank capacity by compressing stored fluids into a high-pressure state (with optional amplified chemfuel explosion scaling).
-- **Fermentation Module**: Regulates internal fermentation conditions so stored `Wort` ferments into `Beer` (and supports data-driven fermentable fluids).
+---
 
-### Storage, Jobs & Living Logistics
-- **Custom Tank Storage Tab (`ITab_TankStorage`)**: Manage allowed fluids, priority, capacity % slider, and Dual Tank chamber linking directly on the pawn—designed for clean compatibility with **Stack Gap** and **Adaptive Storage Framework / Neat Storage**.
-- **Zero-Waste Filling & Bulk Hauling**: Chemfuel crafting and animal/humanlike milking route fluids directly into the tank with no extra animation delay. Multi-pickup hauling lets tankers fill up before crossing the map to higher-priority storage, and chemfuel tankers refuel generators/benches faster directly from their tank.
-- **Emergency Vent & Living Storage Vat**: Dump tank contents rapidly via a gizmo, or let colonists/wardens draw fluids directly from a stationary or prisoner tanker.
-- **Explosive Chemfuel Risk**: Projectile hits to the `Stomach` (or Dual Tank's occupied `Kidney` slot) detonate stored chemfuel with scaled blast + bone shrapnel, destroying all body parts and prosthetics on death for clean post-mortem harvesting mod compatibility.
-- **Optional Mood Flavor**: Default-on (configurable) mood thought—slight penalty for standard pawns, bonus for Body Modders / Transhumanists.
+## Getting Started (3 Steps)
 
-### Mod Integrations (Zero Hard Dependencies Beyond Harmony 3)
-- **Vanilla Nutrient Paste Expanded (VENP) & VEF `PipeSystem`**: Fill from and pump back into `VNPE_NutrientPasteNet` via Drippers, Taps, and Vats with anti-thrashing cooldowns and anti-spoilage guards for unrefrigerated tankers.
-- **Equal Milking**: Direct-to-tank capture during `CompEquallyMilkable.Gathered` plus `EM_MilkNet` / `EM_HumanMilkNet` container & tap integration.
-- **Prisoner Work**: Top-priority prisoner tanker ThinkTree node compatible with **Prisoners Are Not Swines** and **Prisoner Realism** (respecting door-access rules).
-- **OptimalWork**: Soft-preference compatibility for matched tankers without overriding player work priorities.
+1. **Research** `Prosthetics` (Basic Tank, Auto-Feed, Fermentation) or `Bionics` (Dual Tank, Refrigeration, Compression Valve, Multi-Feeder Manifold).
+2. **Craft & Install** a tank at a Machining Table or Fabrication Bench, then install it on a colonist's or prisoner's **Stomach** (Dual Tank also lets you choose **Left** or **Right Kidney**).
+3. **Configure** allowed liquids, priority, capacity limit %, and Dual Tank chamber linking in the pawn's new **Tank** tab.
 
-## Planned Repository Layout
+---
 
-- `HumanTanker/` — RimWorld 1.7 mod output (`About/About.xml`, `Assemblies/HumanTanker.dll`, `Defs/`, `Patches/`, `Textures/`).
-- `Source/` — C# (`net10.0`, Harmony 3) mod source with pure domain logic decoupled from RimWorld runtime hooks.
-- `Tests/` — `net10.0` console test suite covering capacity/mass math, movement curves, dual-slot allocation, bulk-haul planning, anti-thrashing/anti-spoilage rules, fermentation, and explosion scaling.
+## Implants & Modular Attachments
 
-## Build and Test
+<p align="center">
+  <img src="docs/workshop/infographic-implants.png" alt="Human Tanker Implants and Modular Attachments" width="880">
+</p>
 
-- Requires **RimWorld 1.7**, **Harmony 3**, and **.NET 10 SDK**.
-- Default paths can be overridden with MSBuild properties `RimWorldDir` and `HarmonyDir`.
+- **Basic Liquid Tank *(Prosthetics)*** — `10 L` stomach reservoir (`1 kg = 1 L`). Works with vanilla, Biotech, and modded liquids automatically by mass/properties.
+- **Dual Liquid Tank *(Bionics)*** — `20 L` twin-chamber reservoir occupying the stomach and one kidney cavity. Store two separate fluids or link chambers for `2×` of one fluid. Surgery cleanly harvests an intact chosen kidney for reuse—or occupies an already-missing kidney slot (blocked if it would leave zero kidneys).
+- **Five Stackable Tank Attachments:**
+  - **Auto-Feed Module *(Prosthetics)*** — Automatically digests nutritious tank liquids (and Hemogen) at `30%` need, bypassing the tank's `-15%` non-autofeed nutrition penalty while respecting ideology and meal preferences.
+  - **Fermentation Module *(Prosthetics)*** — Ferments `Wort → Beer` inside the host in `6 days`, plus VEF `ItemProcessor` and Processor Framework modded alcohols automatically.
+  - **Refrigeration Unit *(Bionics)*** — Completely stops perishable tank fluids from rotting at the cost of shifting the host's comfortable temperature band `+9°C` warmer.
+  - **Compression Valve *(Bionics)*** — Doubles capacity (`20 L` Basic / `40 L` Dual), with an amplified `1.35×` chemfuel detonation radius if punctured.
+  - **Multi-Feeder Manifold *(Bionics)*** — Allows up to **3 pawns** to feed directly from the tanker via pressurized hoses at `2.5×` speed (or **2 pawns** while the tanker is milking or working). Drafted tankers are strictly protected from combat interruption.
+
+---
+
+## Living Logistics in Action
+
+### Pressurized Direct Feeding & Multi-Feeder Manifold
+Hungry colonists can plug straight into a compatible tanker at `2.5×` normal eating speed—and with a **Multi-Feeder Manifold**, multiple colonists can drink simultaneously while the tanker keeps working.
+
+<p align="center">
+  <img src="docs/workshop/gif-multifeeder-hoses.gif" alt="Multi-Feeder Tanker live pressurized milk hoses" width="680">
+</p>
+
+### PipeNet Pumping & Fast Refueling
+Tankers refuel generators and fueled benches directly from their internal tank at **`1.75×` speed**, capture milk directly during milking with zero extra delay, and pump liquids straight into and out of **VEF PipeSystem / VENP** and **Equal Milking** pipe networks with anti-thrashing cooldowns and unrefrigerated anti-spoilage guards.
+
+<p align="center">
+  <img src="docs/workshop/gif-plumbing-refuel.gif" alt="VENP Nutrient Paste Vat pumping and Chemfuel Generator fast refueling" width="680">
+</p>
+
+### Explosive Chemfuel Risk
+Storing hundreds of units of pressurized chemfuel inside a colonist's torso is efficient—right up until a bullet hits the stomach (or Dual Tank kidney slot). Stored chemfuel detonates with scaled fire blast and bone shrapnel, destroying every body part and prosthetic on the corpse.
+
+<p align="center">
+  <img src="docs/workshop/gif-chemfuel-detonation.gif" alt="Compressed chemfuel tank bullet-hit detonation" width="640">
+</p>
+
+### Custom Tank Storage Tab & Full Mod Settings
+Manage Chamber A / Chamber B filters, chamber linking, capacity limit %, refrigerated PipeNet pulling, and emergency **Vent tank** dumping right on the pawn—plus tune every capacity, movement curve, carry penalty, blast multiplier, mood thought, and dedicated work-column option live in Mod Settings.
+
+<p align="center">
+  <img src="docs/workshop/shot-tank-storage-ui.png" alt="ITab_TankStorage dual-chamber interface and Vent Tank gizmo" width="760">
+</p>
+
+<p align="center">
+  <img src="docs/workshop/shot-mod-settings.png" alt="Human Tanker Mod Settings dialog" width="760">
+</p>
+
+---
+
+## Balance, Mobility & Caravans
+
+<p align="center">
+  <img src="docs/workshop/infographic-mobility-curve.png" alt="Human Tanker Mobility Curve, Capacity Table, and Caravan Balance" width="880">
+</p>
+
+- **Dynamic Fill Curve:** Empty tanks feel light (`+15%` move speed at `0%` fill), while full bulk-haulers slow down (`-40%` move speed and `-35%` carry capacity at `100%` fill) so tankers complement pack animals rather than trivializing them.
+- **Smart Caravan Packing:** Liquids added to a caravan automatically fill compatible tankers first (up to their configured limit) and count at `50%` weight. The caravan formation screen accurately projects post-fill travel speed, carrying capacity, and **Days of Food** (accounting for `-15%` efficiency, Auto-Feed, per-batch rot caps, and companions' reserved food share).
+- **Optional Mood Flavor:** Default-on (configurable) `-3` mood penalty for standard pawns and `+3` mood bonus for Body Modders / Transhumanists.
+
+---
+
+## Soft Integrations & Mod Compatibility
+
+<p align="center">
+  <img src="docs/workshop/infographic-compatibility.png" alt="Human Tanker Soft Integrations and Mod Compatibility" width="880">
+</p>
+
+All integrations auto-activate when detected and fail-safe when absent—**Harmony (1.7)** is the only required dependency.
+
+---
+
+## Q&A
+
+**Q: Is it safe to add mid-save?**
+Yes. Existing colonists and prisoners are untouched until you craft and install a tank.
+
+**Q: Can I remove it mid-save?**
+Uninstall all tanks and remove crafted tank items first, then remove the mod (as with any implant mod).
+
+**Q: What happens if milk or nutrient paste starts to rot inside an unrefrigerated tank?**
+Rotten stacks are extracted individually—tankers won't lock up, other pawns won't try to drink rotten paste from them, and tankers automatically dump spoiled liquid when they find a clean spot or you hit **Vent tank**.
+
+**Q: Can I install a Dual Tank on a pawn who already lost a kidney?**
+Yes! The surgery justifies removing a kidney to make cavity space, so if one kidney is already missing you can install the Dual Tank right into that empty side—or harvest an intact kidney for reuse. Surgery is blocked only if it would leave the pawn with zero kidneys.
+
+**Q: Will hungry pawns try to drink from my drafted tankers mid-firefight?**
+Never. Drafted pawns, combat/emergency jobs, mental states, and `playerForced` orders are strictly protected.
+
+**Q: Does it work with modded drinks and alcohols?**
+Yes—liquid eligibility is data-driven by mass and item properties (`1 kg = 1 L`), and the Fermentation Module auto-discovers VEF `ItemProcessor` and Processor Framework alcohol recipes.
+
+**Q: How is late-game TPS?**
+Built with an `O(1)` static tanker registry, cached pipe-endpoint Def lists, throttled periodic checks, and zero per-tick LINQ allocations.
+
+---
+
+## Note on AI Assistance
+
+AI tools were used during development to assist with C# implementation, unit test authoring, and generating the implant/UI icon art. All game mechanics, RimWorld 1.7 assembly checks, compatibility patches, and visual assets were reviewed and tested in-game by the author.
+
+---
+
+## Development: Build & Test
+
+Requires **RimWorld 1.7**, **Harmony 3**, and the **.NET 10 SDK**. Override local paths with `-p:RimWorldDir=...` and `-p:HarmonyDir=...` if needed:
 
 ```powershell
 dotnet build Source/HumanTanker.csproj -c Release
 dotnet run --project Tests/HumanTanker.Tests.csproj -c Release
 ```
+
+Track issues and roadmap items on [GitHub Issues](https://github.com/ashtacore/RimWorld_HumanTanker/issues) and the [Human Tanker Project Board](https://github.com/users/ashtacore/projects/11).
 
 ## License
 

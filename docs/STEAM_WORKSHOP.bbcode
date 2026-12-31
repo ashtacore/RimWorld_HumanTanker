@@ -1,0 +1,78 @@
+[b]Turn colonists and prisoners into living, pressurized liquid storage tanks.[/b]
+
+Why haul chemfuel, milk, nutrient paste, wort, beer, or hemogen one awkward armload at a time when your colonists have perfectly good abdominal cavities going to waste? [b]Human Tanker[/b] adds cybernetic stomach reservoirs, five stackable prosthetic & bionic upgrades, live pressurized hose transfers, accurate caravan packing forecasts, and zero-dependency soft integrations for popular RimWorld 1.7 plumbing, milking, storage, and prisoner mods.
+
+[b]Requires only Harmony (1.7)[/b] — safe to add mid-save.
+
+[h1]Getting Started[/h1]
+[list=1]
+[*]Research [b]Prosthetics[/b] (Basic Tank, Auto-Feed, Fermentation) or [b]Bionics[/b] (Dual Tank, Refrigeration, Compression Valve, Multi-Feeder Manifold).
+[*]Craft the implant and install it on a colonist's or prisoner's [b]Stomach[/b] (Dual Tank also lets you choose Left or Right Kidney).
+[*]Open the pawn's new [b]Tank[/b] tab to pick allowed liquids, storage priority, fill cap %, and chamber linking.
+[/list]
+
+[h1]Implants & Modular Attachments[/h1]
+[img]https://raw.githubusercontent.com/ashtacore/RimWorld_HumanTanker/main/docs/workshop/infographic-implants.png[/img]
+[list]
+[*][b]Basic Liquid Tank (Prosthetics):[/b] 10 L stomach reservoir (1 kg item mass = 1 L). Supports vanilla, Biotech, and modded liquids automatically.
+[*][b]Dual Liquid Tank (Bionics):[/b] 20 L twin chambers for two separate fluids or linked 2x capacity of one fluid. Surgery harvests an intact chosen kidney for reuse, or occupies an already-missing kidney slot (blocked at 0 kidneys).
+[*][b]Auto-Feed Module (Prosthetics):[/b] Automatically digests nutritious tank liquids (and Hemogen) at 30% need, bypassing the -15% feeding penalty while obeying ideology & meal rules.
+[*][b]Fermentation Module (Prosthetics):[/b] Brews Wort into Beer in 6 days on the move, plus VEF ItemProcessor & Processor Framework modded alcohols automatically.
+[*][b]Refrigeration Unit (Bionics):[/b] Stops perishable tank liquids from rotting while shifting host comfortable temperature +9C warmer.
+[*][b]Compression Valve (Bionics):[/b] Doubles capacity (up to 40 L on a Dual Tank), with 1.35x chemfuel detonation blast if punctured.
+[*][b]Multi-Feeder Manifold (Bionics):[/b] Lets up to 3 colonists drink simultaneously via pressurized hoses at 2.5x speed (or 2 while the tanker works or milks). Drafted tankers are strictly protected.
+[/list]
+
+[h1]Living Logistics in Action[/h1]
+[h2]Pressurized Direct Feeding & Multi-Feeder Hoses[/h2]
+Hungry colonists plug straight into compatible tankers at 2.5x normal eating speed—and Multi-Feeder tankers can serve multiple colonists simultaneously while working.
+[img]https://raw.githubusercontent.com/ashtacore/RimWorld_HumanTanker/main/docs/workshop/gif-multifeeder-hoses.gif[/img]
+
+[h2]PipeNet Pumping & 1.75x Fast Refueling[/h2]
+Refuel chemfuel generators and fueled benches directly from the tank at 1.75x speed, capture milk straight into the tank during milking, and transfer live with VEF PipeSystem / VENP & Equal Milking pipe networks (with anti-thrashing cooldowns and anti-spoilage guards).
+[img]https://raw.githubusercontent.com/ashtacore/RimWorld_HumanTanker/main/docs/workshop/gif-plumbing-refuel.gif[/img]
+
+[h2]Explosive Chemfuel Risk[/h2]
+Carrying 400 pressurized chemfuel in your abdomen is great logistics—until a bullet punctures the stomach (or Dual Tank kidney). Detonations scale up to 7.9 tiles (x1.35 compressed) with bone shrapnel and vaporize every organ and prosthetic on the corpse.
+[img]https://raw.githubusercontent.com/ashtacore/RimWorld_HumanTanker/main/docs/workshop/gif-chemfuel-detonation.gif[/img]
+
+[h2]Custom Tank Storage Tab & Live Mod Settings[/h2]
+Control Chamber A/B filters, chamber linking, capacity limit %, chilled PipeNet pulling, emergency Vent Tank dumping, and every balance slider live with zero restart required.
+[img]https://raw.githubusercontent.com/ashtacore/RimWorld_HumanTanker/main/docs/workshop/shot-tank-storage-ui.png[/img]
+[img]https://raw.githubusercontent.com/ashtacore/RimWorld_HumanTanker/main/docs/workshop/shot-mod-settings.png[/img]
+
+[h1]Balance, Mobility & Caravans[/h1]
+[img]https://raw.githubusercontent.com/ashtacore/RimWorld_HumanTanker/main/docs/workshop/infographic-mobility-curve.png[/img]
+[list]
+[*][b]Dynamic Fill Curve:[/b] Agile when empty (+15% move speed at 0%), deliberate bulk-hauler tradeoff when full (-40% speed and -35% carry capacity at 100%) so pack animals still matter.
+[*][b]Caravan Packing & Forecasts:[/b] Packed liquids fill compatible tankers first (counted at 50% weight). The caravan setup screen accurately projects post-fill speed, carry weight, and Days of Food while reserving companions' food share.
+[*][b]Optional Mood Flavor:[/b] Configurable -3 mood for standard pawns / +3 for Body Modders & Transhumanists.
+[/list]
+
+[h1]Soft Integrations & Compatibility[/h1]
+[img]https://raw.githubusercontent.com/ashtacore/RimWorld_HumanTanker/main/docs/workshop/infographic-compatibility.png[/img]
+Zero hard dependencies beyond [b]Harmony[/b]. Auto-integrates with [b]VEF PipeSystem[/b], [b]Vanilla Nutrient Paste Expanded[/b], [b]Equal Milking[/b], [b]Prison Expanded[/b], [b]Prisoner Realism[/b], and [b]Prisoners Are Not Swines[/b], and verified compatible with [b]OptimalWork[/b], [b]Stack Gap[/b], [b]Adaptive Storage Framework / Neat Storage[/b], [b]RimHUD[/b], and [b]Complex Jobs[/b].
+
+[h1]Q&A[/h1]
+[b]Q: Safe to add mid-save?[/b]
+Yes! Existing pawns are untouched until you craft and install a tank.
+
+[b]Q: What happens when milk or paste starts to rot inside an unrefrigerated tank?[/b]
+Rotten stacks extract individually so tanks never lock up, nobody tries to drink spoiled paste from them, and tankers automatically dump spoiled liquid—or you can hit [b]Vent tank[/b] anytime.
+
+[b]Q: Can I install a Dual Tank on a pawn who is already missing a kidney?[/b]
+Yes! Since we only need the cavity space, you can install it directly into a missing kidney side or harvest an intact kidney for reuse (blocked only if it would leave zero kidneys).
+
+[b]Q: Will hungry pawns try to drink from my drafted tankers mid-combat?[/b]
+Never. Drafted pawns, emergency jobs, mental states, and forced player orders are strictly protected.
+
+[b]Q: Does it support modded drinks and alcohols?[/b]
+Yes—liquid support is data-driven by mass/properties, and the Fermentation Module automatically discovers VEF ItemProcessor and Processor Framework alcohol recipes.
+
+[b]Q: How is TPS performance?[/b]
+Built with an O(1) tanker registry, cached pipe-endpoint lookups, throttled checks, and zero per-tick LINQ allocations.
+
+[hr][/hr]
+[b]Note on AI Assistance:[/b] AI tools assisted with C# implementation, unit tests, and generating the implant/UI icon art. All mechanics, RimWorld 1.7 assembly checks, compatibility hooks, and visuals were reviewed and tested in-game by the author.
+
+[b]Source & Bug Reports:[/b] [url=https://github.com/ashtacore/RimWorld_HumanTanker]GitHub — ashtacore/RimWorld_HumanTanker[/url]
