@@ -17,41 +17,31 @@ public sealed class WorkGiver_DrawFromVat : WorkGiver_Scanner
 
     public override bool ShouldSkip(Pawn pawn, bool forced = false)
     {
-        return pawn.IsPrisonerOfColony && !PrisonExpandedBridge.AllowsTankWork(pawn);
+        if (pawn.IsPrisonerOfColony && !PrisonExpandedBridge.AllowsTankWork(pawn))
+        {
+            return true;
+        }
+
+        return !TankUtility.HasAnyTankOnMap(pawn.Map);
     }
 
     public override IEnumerable<Thing> PotentialWorkThingsGlobal(Pawn pawn)
     {
-        Map? map = pawn.Map;
-        if (map == null)
+        Map? map = pawn?.Map;
+        if (map == null || !TankUtility.HasAnyTanks)
         {
             yield break;
         }
 
-        List<Pawn> colonists = map.mapPawns.FreeColonistsSpawned;
-        for (int i = 0; i < colonists.Count; i++)
+        List<Pawn> mapTankers = new(4);
+        TankUtility.FillMapTankers(map, mapTankers);
+        for (int i = 0; i < mapTankers.Count; i++)
         {
-            if (TankUtility.HasTank(colonists[i]))
+            Pawn candidate = mapTankers[i];
+            if (candidate != pawn
+                && (candidate.IsColonist || candidate.IsSlaveOfColony || candidate.IsPrisonerOfColony))
             {
-                yield return colonists[i];
-            }
-        }
-
-        List<Pawn> slaves = map.mapPawns.SlavesOfColonySpawned;
-        for (int i = 0; i < slaves.Count; i++)
-        {
-            if (TankUtility.HasTank(slaves[i]))
-            {
-                yield return slaves[i];
-            }
-        }
-
-        List<Pawn> prisoners = map.mapPawns.PrisonersOfColonySpawned;
-        for (int i = 0; i < prisoners.Count; i++)
-        {
-            if (TankUtility.HasTank(prisoners[i]))
-            {
-                yield return prisoners[i];
+                yield return candidate;
             }
         }
     }

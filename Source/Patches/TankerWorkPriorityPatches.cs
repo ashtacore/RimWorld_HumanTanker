@@ -29,6 +29,7 @@ public readonly struct BillScanContext
 internal static class TankerWorkAffinity
 {
     private static readonly TankerDeferralTracker Tracker = new();
+    private static readonly List<Pawn> MapTankersScratch = new(8);
     private static Game? _lastGame;
 
     [ThreadStatic]
@@ -63,6 +64,11 @@ internal static class TankerWorkAffinity
             return false;
         }
 
+        if (!TankUtility.HasAnyTankOnMap(candidate.Map))
+        {
+            return false;
+        }
+
         if (candidate.workSettings is not { EverWork: true })
         {
             return false;
@@ -87,73 +93,81 @@ internal static class TankerWorkAffinity
         int bestTankerPriority = int.MaxValue;
         float bestDistSq = float.MaxValue;
 
-        List<Pawn> colonists = map.mapPawns.FreeColonistsSpawned;
-        for (int i = 0; i < colonists.Count; i++)
+        TankUtility.FillMapTankers(map, MapTankersScratch);
+        try
         {
-            Pawn other = colonists[i];
-            if (other == candidate
-                || other.Dead
-                || other.Downed
-                || other.Drafted
-                || other.InMentalState
-                || other.InBed()
-                || !other.Awake()
-                || (other.jobs?.jobQueue?.Count ?? 0) > 0)
+            for (int i = 0; i < MapTankersScratch.Count; i++)
             {
-                continue;
-            }
+                Pawn other = MapTankersScratch[i];
+                if (other == candidate
+                    || !other.IsFreeColonist
+                    || other.Dead
+                    || other.Downed
+                    || other.Drafted
+                    || other.InMentalState
+                    || other.InBed()
+                    || !other.Awake()
+                    || (other.jobs?.jobQueue?.Count ?? 0) > 0)
+                {
+                    continue;
+                }
 
-            if (other.workSettings is not { EverWork: true } || !IsIdleOrWandering(other))
-            {
-                continue;
-            }
+                if (other.workSettings is not { EverWork: true } || !IsIdleOrWandering(other))
+                {
+                    continue;
+                }
 
-            if (other.WorkTypeIsDisabled(workType))
-            {
-                continue;
-            }
+                if (other.WorkTypeIsDisabled(workType))
+                {
+                    continue;
+                }
 
-            if (workGiver != null
-                && (other.WorkTagIsDisabled(workGiver.def.workTags)
-                    || workGiver.MissingRequiredCapacity(other) != null))
-            {
-                continue;
-            }
+                if (workGiver != null
+                    && (other.WorkTagIsDisabled(workGiver.def.workTags)
+                        || workGiver.MissingRequiredCapacity(other) != null))
+                {
+                    continue;
+                }
 
-            int otherPriority = other.workSettings.GetPriority(workType);
-            if (!TankerWorkPriorityRules.TankerHasEqualOrHigherPriority(candidatePriority, otherPriority))
-            {
-                continue;
-            }
+                int otherPriority = other.workSettings.GetPriority(workType);
+                if (!TankerWorkPriorityRules.TankerHasEqualOrHigherPriority(candidatePriority, otherPriority))
+                {
+                    continue;
+                }
 
-            Hediff_HumanTank? otherTank = TankUtility.TryGetTank(other);
-            if (otherTank == null || !tankerMatches(other, otherTank))
-            {
-                continue;
-            }
+                Hediff_HumanTank? otherTank = TankUtility.TryGetTank(other);
+                if (otherTank == null || !tankerMatches(other, otherTank))
+                {
+                    continue;
+                }
 
-            if (target.IsForbidden(other))
-            {
-                continue;
-            }
+                if (target.IsForbidden(other))
+                {
+                    continue;
+                }
 
-            float distSq = (other.Position - target.Position).LengthHorizontalSquared;
-            if (distSq > TankerWorkPriorityRules.DefaultMaxDeferralRadiusSquared)
-            {
-                continue;
-            }
+                float distSq = (other.Position - target.Position).LengthHorizontalSquared;
+                if (distSq > TankerWorkPriorityRules.DefaultMaxDeferralRadiusSquared)
+                {
+                    continue;
+                }
 
-            if (!other.CanReach(target, PathEndMode.Touch, Danger.Some))
-            {
-                continue;
-            }
+                if (!other.CanReach(target, PathEndMode.Touch, Danger.Some))
+                {
+                    continue;
+                }
 
-            foundTanker = true;
-            if (otherPriority < bestTankerPriority || (otherPriority == bestTankerPriority && distSq < bestDistSq))
-            {
-                bestTankerPriority = otherPriority;
-                bestDistSq = distSq;
+                foundTanker = true;
+                if (otherPriority < bestTankerPriority || (otherPriority == bestTankerPriority && distSq < bestDistSq))
+                {
+                    bestTankerPriority = otherPriority;
+                    bestDistSq = distSq;
+                }
             }
+        }
+        finally
+        {
+            MapTankersScratch.Clear();
         }
 
         bool defer = TankerWorkPriorityRules.ShouldDeferToMatchedTanker(
@@ -219,7 +233,7 @@ public static class Patch_WorkGiver_Refuel_TankerPreference
 {
     public static void Postfix(WorkGiver_Refuel __instance, Pawn pawn, Thing t, bool forced, ref bool __result, bool __runOriginal)
     {
-        if (!__runOriginal || !__result || forced || pawn == null || t == null)
+        if (!__runOriginal || !__result || forced || pawn == null || t == null || !TankUtility.HasAnyTankOnMap(pawn.Map))
         {
             return;
         }
@@ -267,7 +281,7 @@ public static class Patch_WorkGiver_Milk_TankerPreference
 {
     public static void Postfix(WorkGiver_GatherAnimalBodyResources __instance, Pawn pawn, Thing t, bool forced, ref bool __result, bool __runOriginal)
     {
-        if (!__runOriginal || !__result || forced || __instance is not WorkGiver_Milk || pawn == null || t is not Pawn animal)
+        if (!__runOriginal || !__result || forced || __instance is not WorkGiver_Milk || pawn == null || t is not Pawn animal || !TankUtility.HasAnyTankOnMap(pawn.Map))
         {
             return;
         }
@@ -305,7 +319,7 @@ public static class Patch_Bill_LiquidCraft_TankerPreference
 {
     public static void Postfix(Bill __instance, Pawn p, ref bool __result, bool __runOriginal)
     {
-        if (!__runOriginal || !__result || p == null || p.Drafted)
+        if (!__runOriginal || !__result || p == null || p.Drafted || !TankUtility.HasAnyTankOnMap(p.Map))
         {
             return;
         }

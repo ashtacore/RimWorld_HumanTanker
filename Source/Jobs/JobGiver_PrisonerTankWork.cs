@@ -189,48 +189,58 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
             return null;
         }
 
-        List<Thing> haulables = map.listerThings.ThingsInGroup(ThingRequestGroup.HaulableEver);
+        IReadOnlyList<ThingDef> liquidDefs = LiquidCatalog.LiquidDefs;
         PrisonExpandedSectorContext sectorCtx = PrisonExpandedBridge.GetSectorContext(pawn);
         Thing? bestFirst = null;
         float bestDistSq = float.MaxValue;
         IntVec3 pawnPos = pawn.Position;
 
-        for (int i = 0; i < haulables.Count; i++)
+        for (int d = 0; d < liquidDefs.Count; d++)
         {
-            Thing t = haulables[i];
-            if (t == null || t.Destroyed || !t.Spawned || t.IsBurning() || t.IsForbidden(Faction.OfPlayer) || t.IsForbidden(pawn))
+            ThingDef liquidDef = liquidDefs[d];
+            if (!tank.AllowsLiquid(liquidDef))
             {
                 continue;
             }
 
-            if (!PrisonExpandedBridge.IsCellAllowed(in sectorCtx, t.Position))
+            List<Thing> stacks = map.listerThings.ThingsOfDef(liquidDef);
+            for (int i = 0; i < stacks.Count; i++)
             {
-                continue;
-            }
+                Thing t = stacks[i];
+                if (t == null || t.Destroyed || !t.Spawned || t.IsBurning() || t.IsForbidden(Faction.OfPlayer) || t.IsForbidden(pawn))
+                {
+                    continue;
+                }
 
-            if (!LiquidCatalog.IsStorableLiquid(t.def) || tank.EstimateCanAddCount(t, t.stackCount) <= 0)
-            {
-                continue;
-            }
+                if (!PrisonExpandedBridge.IsCellAllowed(in sectorCtx, t.Position))
+                {
+                    continue;
+                }
 
-            float distSq = (t.Position - pawnPos).LengthHorizontalSquared;
-            if (distSq >= bestDistSq)
-            {
-                continue;
-            }
+                if (tank.EstimateCanAddCount(t, t.stackCount) <= 0)
+                {
+                    continue;
+                }
 
-            if (!pawn.CanReserveAndReach(t, PathEndMode.ClosestTouch, Danger.Some))
-            {
-                continue;
-            }
+                float distSq = (t.Position - pawnPos).LengthHorizontalSquared;
+                if (distSq >= bestDistSq)
+                {
+                    continue;
+                }
 
-            if (!ShouldPrisonerPullStack(pawn, tank, t))
-            {
-                continue;
-            }
+                if (!pawn.CanReserveAndReach(t, PathEndMode.ClosestTouch, Danger.Some))
+                {
+                    continue;
+                }
 
-            bestDistSq = distSq;
-            bestFirst = t;
+                if (!ShouldPrisonerPullStack(pawn, tank, t))
+                {
+                    continue;
+                }
+
+                bestDistSq = distSq;
+                bestFirst = t;
+            }
         }
 
         if (bestFirst == null)
@@ -261,7 +271,7 @@ public sealed class JobGiver_PrisonerTankWork : ThinkNode_JobGiver
                     || other.IsForbidden(Faction.OfPlayer)
                     || other.IsForbidden(pawn)
                     || !PrisonExpandedBridge.IsCellAllowed(in sectorCtx, other.Position)
-                    || !tank.AllowsLiquid(other))
+                    || tank.EstimateCanAddCount(other, 1) <= 0)
                 {
                     continue;
                 }

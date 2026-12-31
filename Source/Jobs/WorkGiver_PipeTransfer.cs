@@ -12,7 +12,8 @@ public sealed class WorkGiver_PipeTransfer : WorkGiver_Scanner
 {
     private readonly record struct PipeJobPlan(PipeTransferDecision Decision, ThingDef? LiquidDef);
 
-    public override ThingRequest PotentialWorkThingRequest => ThingRequest.ForGroup(ThingRequestGroup.BuildingArtificial);
+    // Reusable per-scan scratch list to avoid allocating a List<PipeNetHandle> on every HasJobOnThing probe
+    private static readonly List<PipeNetHandle> PipeScratch = new(2);
 
     public override PathEndMode PathEndMode => PathEndMode.Touch;
 
@@ -23,7 +24,28 @@ public sealed class WorkGiver_PipeTransfer : WorkGiver_Scanner
             return true;
         }
 
-        return !PipeSystemBridge.IsAvailable || !TankUtility.HasTank(pawn);
+        return !PipeSystemBridge.IsAvailable
+            || !TankUtility.HasTank(pawn)
+            || !PipeSystemBridge.HasAnyPipeAccessBuildingOnMap(pawn.Map);
+    }
+
+    public override IEnumerable<Thing> PotentialWorkThingsGlobal(Pawn pawn)
+    {
+        Map? map = pawn?.Map;
+        if (map == null || !PipeSystemBridge.IsAvailable)
+        {
+            yield break;
+        }
+
+        IReadOnlyList<ThingDef> defs = PipeSystemBridge.GetPipeAccessBuildingDefs();
+        for (int i = 0; i < defs.Count; i++)
+        {
+            List<Thing> things = map.listerThings.ThingsOfDef(defs[i]);
+            for (int j = 0; j < things.Count; j++)
+            {
+                yield return things[j];
+            }
+        }
     }
 
     public override bool HasJobOnThing(Pawn pawn, Thing t, bool forced = false)
@@ -67,82 +89,89 @@ public sealed class WorkGiver_PipeTransfer : WorkGiver_Scanner
             return default;
         }
 
-        List<PipeNetHandle> handles = new(2);
-        if (!PipeSystemBridge.TryGetPipeNets(t, handles))
+        List<PipeNetHandle> handles = PipeScratch;
+        try
         {
+            if (!PipeSystemBridge.TryGetPipeNets(t, handles))
+            {
+                return default;
+            }
+
+            PathEndMode endMode = t.def.hasInteractionCell ? PathEndMode.InteractionCell : PathEndMode.Touch;
+            if (!pawn.CanReserveAndReach(t, endMode, Danger.Some, ignoreOtherReservations: forced))
+            {
+                return default;
+            }
+
+            bool excludedPumpBack = PipeNetTransferRules.IsExcludedPumpBackBuilding(t.def.defName);
+            StoragePriority netPriority = (StoragePriority)PipeNetTransferRules.DefaultPipeNetImplicitPriority;
+
+            for (int i = 0; i < handles.Count; i++)
+            {
+                PipeNetHandle handle = handles[i];
+                if (!handle.IsValid)
+                {
+                    continue;
+                }
+
+                bool coolingDown = !forced && PipeTransferCooldownRegistry.IsCoolingDown(pawn, handle.NetKey);
+                int extractableForNet = tank.CountExtractableForPriority(handle.LiquidDef, netPriority, allowRotten: false);
+                int totalStoredForNet = forced ? tank.CountStored(handle.LiquidDef, allowRotten: false) : extractableForNet;
+                int tankCanAdd = tank.EstimateCanAddCount(handle.LiquidDef, int.MaxValue);
+                StoragePriority fillPriority = tank.GetEffectivePriorityForDef(handle.LiquidDef);
+                float liveStored = handle.GetCurrentStored();
+                float availableCap = handle.GetAvailableCapacity();
+
+                // Check for genuine external higher-priority storage destination space only when a passive pull
+                // is not independently authorized (strictly > both netPriority and fillPriority so
+                // WorkGiver_DispenseTank immediately empties the tank into that destination, and capped to
+                // actual free space so excess fluid never rots inside an unrefrigerated tank).
+                int immediateDestFreeUnits = 0;
+                bool needsOnDemandAuth = !forced
+                    && !coolingDown
+                    && tankCanAdd >= PipeNetTransferRules.DefaultMinTransferUnits
+                    && liveStored >= PipeNetTransferRules.DefaultMinTransferUnits
+                    && ((handle.IsRefrigeratedNet && !tank.EffectiveAllowPullFromRefrigeratedNet)
+                        || (int)fillPriority <= (int)netPriority);
+                if (needsOnDemandAuth)
+                {
+                    StoragePriority threshold = (StoragePriority)System.Math.Max((int)netPriority, (int)fillPriority);
+                    immediateDestFreeUnits = CountHigherPriorityImmediateDestinationSpace(
+                        pawn,
+                        handle.LiquidDef,
+                        threshold,
+                        handle.NetKey,
+                        tankCanAdd);
+                }
+
+                PipeTransferDecision decision = PipeNetTransferRules.PlanTransfer(
+                    isCoolingDown: coolingDown,
+                    isExcludedPumpBackTarget: excludedPumpBack,
+                    isRefrigeratedNet: handle.IsRefrigeratedNet,
+                    tankHasRefrigeration: tank.HasRefrigeration,
+                    tankAllowPullOverride: tank.AllowPullFromRefrigeratedNetOverride,
+                    hasHigherPriorityImmediateDestination: immediateDestFreeUnits > 0,
+                    tankExtractableUnitsForNet: extractableForNet,
+                    tankCanAddUnitsOfNetFluid: tankCanAdd,
+                    netLiveStored: liveStored,
+                    netAvailableCapacity: availableCap,
+                    tankFillPriority: (int)fillPriority,
+                    isForced: forced,
+                    tankTotalStoredUnitsOfNetFluid: totalStoredForNet,
+                    immediateDestinationFreeUnits: immediateDestFreeUnits);
+
+                if (decision.Direction != PipeTransferDirection.None && decision.UnitsToTransfer > 0)
+                {
+                    return new PipeJobPlan(decision, handle.LiquidDef);
+                }
+            }
+
             return default;
         }
-
-        PathEndMode endMode = t.def.hasInteractionCell ? PathEndMode.InteractionCell : PathEndMode.Touch;
-        if (!pawn.CanReserveAndReach(t, endMode, Danger.Some, ignoreOtherReservations: forced))
+        finally
         {
-            return default;
+            handles.Clear();
         }
-
-        bool excludedPumpBack = PipeNetTransferRules.IsExcludedPumpBackBuilding(t.def.defName);
-        StoragePriority netPriority = (StoragePriority)PipeNetTransferRules.DefaultPipeNetImplicitPriority;
-
-        for (int i = 0; i < handles.Count; i++)
-        {
-            PipeNetHandle handle = handles[i];
-            if (!handle.IsValid)
-            {
-                continue;
-            }
-
-            bool coolingDown = !forced && PipeTransferCooldownRegistry.IsCoolingDown(pawn, handle.NetKey);
-            int extractableForNet = tank.CountExtractableForPriority(handle.LiquidDef, netPriority, allowRotten: false);
-            int totalStoredForNet = forced ? tank.CountStored(handle.LiquidDef, allowRotten: false) : extractableForNet;
-            int tankCanAdd = tank.EstimateCanAddCount(handle.LiquidDef, int.MaxValue);
-            StoragePriority fillPriority = tank.GetEffectivePriorityForDef(handle.LiquidDef);
-            float liveStored = handle.GetCurrentStored();
-            float availableCap = handle.GetAvailableCapacity();
-
-            // Check for genuine external higher-priority storage destination space only when a passive pull
-            // is not independently authorized (strictly > both netPriority and fillPriority so
-            // WorkGiver_DispenseTank immediately empties the tank into that destination, and capped to
-            // actual free space so excess fluid never rots inside an unrefrigerated tank).
-            int immediateDestFreeUnits = 0;
-            bool needsOnDemandAuth = !forced
-                && !coolingDown
-                && tankCanAdd >= PipeNetTransferRules.DefaultMinTransferUnits
-                && liveStored >= PipeNetTransferRules.DefaultMinTransferUnits
-                && ((handle.IsRefrigeratedNet && !tank.EffectiveAllowPullFromRefrigeratedNet)
-                    || (int)fillPriority <= (int)netPriority);
-            if (needsOnDemandAuth)
-            {
-                StoragePriority threshold = (StoragePriority)System.Math.Max((int)netPriority, (int)fillPriority);
-                immediateDestFreeUnits = CountHigherPriorityImmediateDestinationSpace(
-                    pawn,
-                    handle.LiquidDef,
-                    threshold,
-                    handle.NetKey,
-                    tankCanAdd);
-            }
-
-            PipeTransferDecision decision = PipeNetTransferRules.PlanTransfer(
-                isCoolingDown: coolingDown,
-                isExcludedPumpBackTarget: excludedPumpBack,
-                isRefrigeratedNet: handle.IsRefrigeratedNet,
-                tankHasRefrigeration: tank.HasRefrigeration,
-                tankAllowPullOverride: tank.AllowPullFromRefrigeratedNetOverride,
-                hasHigherPriorityImmediateDestination: immediateDestFreeUnits > 0,
-                tankExtractableUnitsForNet: extractableForNet,
-                tankCanAddUnitsOfNetFluid: tankCanAdd,
-                netLiveStored: liveStored,
-                netAvailableCapacity: availableCap,
-                tankFillPriority: (int)fillPriority,
-                isForced: forced,
-                tankTotalStoredUnitsOfNetFluid: totalStoredForNet,
-                immediateDestinationFreeUnits: immediateDestFreeUnits);
-
-            if (decision.Direction != PipeTransferDirection.None && decision.UnitsToTransfer > 0)
-            {
-                return new PipeJobPlan(decision, handle.LiquidDef);
-            }
-        }
-
-        return default;
     }
 
     private static int CountHigherPriorityImmediateDestinationSpace(

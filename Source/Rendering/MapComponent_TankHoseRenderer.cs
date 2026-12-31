@@ -22,6 +22,8 @@ public sealed class MapComponent_TankHoseRenderer : MapComponent
     private static readonly Func<JobDriver, Toil?>? CurToilGetter = CreatePropertyGetter<JobDriver, Toil?>("CurToil");
     private static readonly Func<CompHasGatherableBodyResource, ThingDef?>? ResourceDefGetter =
         CreatePropertyGetter<CompHasGatherableBodyResource, ThingDef?>("ResourceDef");
+    private static bool _defaultMilkDefResolved;
+    private static ThingDef? _defaultMilkDef;
     private readonly List<PipeNetHandle> _pipeScratch = new(2);
 
     private static Func<TInstance, TResult>? CreatePropertyGetter<TInstance, TResult>(string propertyName)
@@ -48,7 +50,7 @@ public sealed class MapComponent_TankHoseRenderer : MapComponent
 
     public override void MapComponentUpdate()
     {
-        if (Find.CurrentMap != map || !WorldRendererUtility.DrawingMap)
+        if (Find.CurrentMap != map || !WorldRendererUtility.DrawingMap || !TankUtility.HasAnyTankOnMap(map))
         {
             return;
         }
@@ -166,7 +168,13 @@ public sealed class MapComponent_TankHoseRenderer : MapComponent
             }
         }
 
-        return DefDatabase<ThingDef>.GetNamedSilentFail("Milk");
+        if (!_defaultMilkDefResolved)
+        {
+            _defaultMilkDefResolved = true;
+            _defaultMilkDef = DefDatabase<ThingDef>.GetNamedSilentFail("Milk");
+        }
+
+        return _defaultMilkDef;
     }
 
     private string? ResolveActiveLiquidDefName(

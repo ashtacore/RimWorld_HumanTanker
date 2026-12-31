@@ -56,6 +56,7 @@ public static class PipeSystemBridge
     private static Type? _compResourceType;
     private static Type? _compResourceStorageType;
     private static Type? _compConvertToThingType;
+    private static Type? _compPropsResourceType;
     private static Func<object, object?>? _getCompPipeNet;
     private static Func<object, object?>? _getCompProps;
     private static Func<object, Def?>? _getPropsPipeNet;
@@ -76,6 +77,8 @@ public static class PipeSystemBridge
         ["VNPE_NutrientPasteNet"] = ("MealNutrientPaste", true)
     };
 
+    private static List<ThingDef>? _pipeAccessBuildingDefs;
+
     public static bool IsAvailable
     {
         get
@@ -90,7 +93,90 @@ public static class PipeSystemBridge
         if (!string.IsNullOrWhiteSpace(pipeNetDefName) && !string.IsNullOrWhiteSpace(liquidDefName))
         {
             RegisteredNets[pipeNetDefName] = (liquidDefName, isRefrigerated);
+            _pipeAccessBuildingDefs = null;
         }
+    }
+
+    /// <summary>
+    /// Cached list of ThingDefs that are valid pipe-access buildings for any registered PipeNet,
+    /// allowing WorkGiver_PipeTransfer to enumerate only ~5-15 pipe endpoints instead of thousands
+    /// of BuildingArtificial things on large colonies.
+    /// </summary>
+    public static IReadOnlyList<ThingDef> GetPipeAccessBuildingDefs()
+    {
+        EnsureInitialized();
+        if (!_available || _compResourceType == null)
+        {
+            return Array.Empty<ThingDef>();
+        }
+
+        if (_pipeAccessBuildingDefs != null)
+        {
+            return _pipeAccessBuildingDefs;
+        }
+
+        List<ThingDef> defs = new();
+        List<ThingDef> allDefs = DefDatabase<ThingDef>.AllDefsListForReading;
+        for (int i = 0; i < allDefs.Count; i++)
+        {
+            ThingDef def = allDefs[i];
+            if (def?.comps == null || def.comps.Count == 0)
+            {
+                continue;
+            }
+
+            bool hasRegisteredNetComp = false;
+            bool hasResourceStorageComp = false;
+            for (int c = 0; c < def.comps.Count; c++)
+            {
+                CompProperties cp = def.comps[c];
+                if (cp?.compClass == null)
+                {
+                    continue;
+                }
+
+                if (_compResourceStorageType != null && _compResourceStorageType.IsAssignableFrom(cp.compClass))
+                {
+                    hasResourceStorageComp = true;
+                }
+
+                if (_compPropsResourceType != null && _compPropsResourceType.IsInstanceOfType(cp) && _getPropsPipeNet != null)
+                {
+                    Def? netDef = _getPropsPipeNet(cp);
+                    if (netDef != null && RegisteredNets.ContainsKey(netDef.defName))
+                    {
+                        hasRegisteredNetComp = true;
+                    }
+                }
+            }
+
+            if (hasRegisteredNetComp && PipeNetTransferRules.IsValidPipeAccessBuilding(def.defName, hasResourceStorageComp))
+            {
+                defs.Add(def);
+            }
+        }
+
+        _pipeAccessBuildingDefs = defs;
+        return defs;
+    }
+
+    public static bool HasAnyPipeAccessBuildingOnMap(Map? map)
+    {
+        if (map == null || !IsAvailable)
+        {
+            return false;
+        }
+
+        IReadOnlyList<ThingDef> defs = GetPipeAccessBuildingDefs();
+        for (int i = 0; i < defs.Count; i++)
+        {
+            if (map.listerThings.ThingsOfDef(defs[i]).Count > 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public static bool HasResourceStorageComp(Thing? building)
@@ -526,7 +612,8 @@ public static class PipeSystemBridge
             Type? pipeNetType = GenTypes.GetTypeInAnyAssembly("PipeSystem.PipeNet");
             _compResourceStorageType = GenTypes.GetTypeInAnyAssembly("PipeSystem.CompResourceStorage");
             _compConvertToThingType = GenTypes.GetTypeInAnyAssembly("PipeSystem.CompConvertToThing");
-            Type? compPropsType = GenTypes.GetTypeInAnyAssembly("PipeSystem.CompProperties_Resource");
+            _compPropsResourceType = GenTypes.GetTypeInAnyAssembly("PipeSystem.CompProperties_Resource");
+            Type? compPropsType = _compPropsResourceType;
 
             if (_compResourceType == null || pipeNetType == null || _compResourceStorageType == null || compPropsType == null)
             {

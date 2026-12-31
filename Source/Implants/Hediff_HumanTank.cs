@@ -1256,6 +1256,9 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
     }
 
     private bool _deferDrainOnRemoval;
+    private bool _isRemoved;
+
+    public bool IsRemoved => _isRemoved;
 
     public bool DeferDrainOnRemoval
     {
@@ -1263,8 +1266,17 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
         set => _deferDrainOnRemoval = value;
     }
 
+    public override void PostAdd(DamageInfo? dinfo)
+    {
+        base.PostAdd(dinfo);
+        _isRemoved = false;
+        TankUtility.RegisterTank(this);
+    }
+
     public override void PostRemoved()
     {
+        _isRemoved = true;
+        TankUtility.UnregisterTank(this);
         _activeExternalFeederIds.Clear();
         _engagedExternalFeederIds.Clear();
         SyncEngagedTankerRegistry();
@@ -1318,6 +1330,22 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
         _capacityLimitFraction = Math.Clamp(float.IsFinite(_capacityLimitFraction) ? _capacityLimitFraction : 1f, 0f, 1f);
         _fermentationProgressA = float.IsFinite(_fermentationProgressA) ? Math.Clamp(_fermentationProgressA, 0f, 1f) : 0f;
         _fermentationProgressB = float.IsFinite(_fermentationProgressB) ? Math.Clamp(_fermentationProgressB, 0f, 1f) : 0f;
+
+        if (Scribe.mode == LoadSaveMode.PostLoadInit)
+        {
+            // Hediff_Implant.ExposeData (via base.ExposeData) removes orphan implants with Part == null
+            // directly from hediffSet.hediffs without calling PostRemoved(); only register if still attached.
+            if (Part != null && pawn?.health?.hediffSet?.hediffs.Contains(this) == true)
+            {
+                _isRemoved = false;
+                TankUtility.RegisterTank(this);
+            }
+            else
+            {
+                _isRemoved = true;
+                TankUtility.UnregisterTank(this);
+            }
+        }
     }
 
     public IThingHolder? ParentHolder => pawn;
@@ -1337,20 +1365,30 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
     {
         base.Tick();
 
-        if (!TankAttachmentLogic.ShouldSuppressChamberSpoilage(_hasRefrigeration, _hasFermentation, ChamberHoldsFermentable(_chamberA)))
+        if (_chamberA.Count > 0
+            && !TankAttachmentLogic.ShouldSuppressChamberSpoilage(_hasRefrigeration, _hasFermentation, !_hasRefrigeration && _hasFermentation && ChamberHoldsFermentable(_chamberA)))
         {
             _chamberA.DoTick();
         }
 
-        if (IsDualTank && !TankAttachmentLogic.ShouldSuppressChamberSpoilage(_hasRefrigeration, _hasFermentation, ChamberHoldsFermentable(_chamberB)))
+        if (IsDualTank
+            && _chamberB.Count > 0
+            && !TankAttachmentLogic.ShouldSuppressChamberSpoilage(_hasRefrigeration, _hasFermentation, !_hasRefrigeration && _hasFermentation && ChamberHoldsFermentable(_chamberB)))
         {
             _chamberB.DoTick();
         }
 
         if (pawn != null && pawn.IsHashIntervalTick(PeriodicCheckIntervalTicks))
         {
-            TryProcessAutoFeed();
-            TryProcessFermentation(PeriodicCheckIntervalTicks);
+            if (_hasAutoFeed)
+            {
+                TryProcessAutoFeed();
+            }
+
+            if (_hasFermentation)
+            {
+                TryProcessFermentation(PeriodicCheckIntervalTicks);
+            }
         }
     }
 

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using HumanTanker.Core;
+using HumanTanker.Implants;
 using RimWorld;
 using Verse;
 
@@ -11,6 +12,7 @@ public static class LiquidCatalog
     private static ThingFilter? _parentFilter;
     private static StorageSettings? _parentSettings;
     private static HashSet<ThingDef>? _liquidDefs;
+    private static List<ThingDef>? _liquidDefList;
 
     public static ThingFilter ParentFilter
     {
@@ -30,6 +32,36 @@ public static class LiquidCatalog
         }
     }
 
+    public static IReadOnlyList<ThingDef> LiquidDefs
+    {
+        get
+        {
+            EnsureInitialized();
+            return _liquidDefList!;
+        }
+    }
+
+    public static bool HasAnyAllowedLiquidOnMap(Map? map, Hediff_HumanTank? tank)
+    {
+        if (map == null || tank == null)
+        {
+            return false;
+        }
+
+        EnsureInitialized();
+        List<ThingDef> defs = _liquidDefList!;
+        for (int i = 0; i < defs.Count; i++)
+        {
+            ThingDef def = defs[i];
+            if (tank.AllowsLiquid(def) && map.listerThings.ThingsOfDef(def).Count > 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public static bool IsStorableLiquid(ThingDef? def)
     {
         if (def == null)
@@ -46,11 +78,12 @@ public static class LiquidCatalog
         _parentFilter = null;
         _parentSettings = null;
         _liquidDefs = null;
+        _liquidDefList = null;
     }
 
     private static void EnsureInitialized()
     {
-        if (_parentFilter != null && _parentSettings != null && _liquidDefs != null)
+        if (_parentFilter != null && _parentSettings != null && _liquidDefs != null && _liquidDefList != null)
         {
             return;
         }
@@ -61,6 +94,7 @@ public static class LiquidCatalog
             allowedQualitiesConfigurable = false
         };
         HashSet<ThingDef> defs = new();
+        List<ThingDef> defList = new();
         List<ThingDef> allDefs = DefDatabase<ThingDef>.AllDefsListForReading;
 
         for (int i = 0; i < allDefs.Count; i++)
@@ -101,7 +135,10 @@ public static class LiquidCatalog
                     hasDrinkSound))
             {
                 filter.SetAllow(def, true);
-                defs.Add(def);
+                if (defs.Add(def))
+                {
+                    defList.Add(def);
+                }
             }
         }
 
@@ -113,5 +150,6 @@ public static class LiquidCatalog
         _parentFilter = filter;
         _parentSettings = settings;
         _liquidDefs = defs;
+        _liquidDefList = defList;
     }
 }
