@@ -84,7 +84,7 @@ public sealed class JobDriver_FillTank : JobDriver
                 return;
             }
 
-            int canFit = tank.EstimateCanAddCount(thing.def, thing.stackCount);
+            int canFit = tank.EstimateCanAddCount(thing, thing.stackCount);
             if (canFit <= 0)
             {
                 EndJobWith(JobCondition.Succeeded);
@@ -162,7 +162,7 @@ public sealed class JobDriver_FillTank : JobDriver
             isDestroyed: thing.Destroyed,
             isForbiddenForActor: forbidden,
             isBurning: thing.IsBurning(),
-            tankCanAddUnits: tank.EstimateCanAddCount(thing.def, 1));
+            tankCanAddUnits: tank.EstimateCanAddCount(thing, 1));
     }
 
     private bool IsThingForbiddenForActor(Thing thing)

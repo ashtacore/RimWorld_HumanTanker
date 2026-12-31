@@ -103,6 +103,21 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
         return IsDualTank && !ChambersLinked && _storeSettingsB.AllowedToAccept(def);
     }
 
+    public bool AllowsLiquid(Thing? thing)
+    {
+        if (thing == null || thing.Destroyed || !LiquidCatalog.IsStorableLiquid(thing.def))
+        {
+            return false;
+        }
+
+        if (_storeSettingsA.AllowedToAccept(thing))
+        {
+            return true;
+        }
+
+        return IsDualTank && !ChambersLinked && _storeSettingsB.AllowedToAccept(thing);
+    }
+
     public StoragePriority Priority => _storeSettingsA.Priority;
 
     public StoragePriority GetEffectivePriorityForDef(ThingDef? def)
@@ -112,7 +127,21 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
             return StoragePriority.Unstored;
         }
 
-        TankAllocationPlan plan = PlanInsertionForDef(def, 1);
+        return ResolveEffectivePriorityFromPlan(PlanInsertionForDef(def, 1));
+    }
+
+    public StoragePriority GetEffectivePriorityForThing(Thing? thing)
+    {
+        if (thing == null || thing.Destroyed)
+        {
+            return StoragePriority.Unstored;
+        }
+
+        return ResolveEffectivePriorityFromPlan(PlanInsertionForThing(thing, 1));
+    }
+
+    private StoragePriority ResolveEffectivePriorityFromPlan(TankAllocationPlan plan)
+    {
         if (plan.TotalAdded <= 0)
         {
             return StoragePriority.Unstored;
@@ -135,8 +164,22 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
 
     private TankAllocationPlan PlanInsertionForDef(ThingDef def, int requestedCount)
     {
-        bool aAllowed = LiquidCatalog.IsStorableLiquid(def) && _storeSettingsA.AllowedToAccept(def);
-        bool bAllowed = IsDualTank && !ChambersLinked && LiquidCatalog.IsStorableLiquid(def) && _storeSettingsB.AllowedToAccept(def);
+        bool isLiquid = LiquidCatalog.IsStorableLiquid(def);
+        bool aAllowed = isLiquid && _storeSettingsA.AllowedToAccept(def);
+        bool bAllowed = IsDualTank && !ChambersLinked && isLiquid && _storeSettingsB.AllowedToAccept(def);
+        return PlanInsertionCore(def, requestedCount, aAllowed, bAllowed);
+    }
+
+    private TankAllocationPlan PlanInsertionForThing(Thing thing, int requestedCount)
+    {
+        bool isLiquid = LiquidCatalog.IsStorableLiquid(thing.def);
+        bool aAllowed = isLiquid && _storeSettingsA.AllowedToAccept(thing);
+        bool bAllowed = IsDualTank && !ChambersLinked && isLiquid && _storeSettingsB.AllowedToAccept(thing);
+        return PlanInsertionCore(thing.def, requestedCount, aAllowed, bAllowed);
+    }
+
+    private TankAllocationPlan PlanInsertionCore(ThingDef def, int requestedCount, bool aAllowed, bool bAllowed)
+    {
         bool preferB = IsDualTank && !ChambersLinked && _storeSettingsB.Priority > _storeSettingsA.Priority;
 
         return DualTankAllocator.PlanInsertion(
@@ -586,6 +629,16 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
         return PlanInsertionForDef(def, requestedCount).TotalAdded;
     }
 
+    public int EstimateCanAddCount(Thing? thing, int requestedCount)
+    {
+        if (thing == null || thing.Destroyed || requestedCount <= 0)
+        {
+            return 0;
+        }
+
+        return PlanInsertionForThing(thing, requestedCount).TotalAdded;
+    }
+
     public int CountStored(ThingDef? def, bool allowRotten = true)
     {
         if (def == null)
@@ -849,6 +902,9 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
         out Thing? extracted)
     {
         extracted = null;
+        int bestIndex = -1;
+        StoragePriority bestPriority = StoragePriority.Critical;
+
         for (int i = chamber.Count - 1; i >= 0; i--)
         {
             Thing thing = chamber[i];
@@ -857,21 +913,36 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
                 continue;
             }
 
-            int toTake = Math.Min(count, thing.stackCount);
-            if (toTake == thing.stackCount)
+            StoragePriority prio = GetChamberEffectivePriority(chamberIndex, thing);
+            if (bestIndex < 0 || prio < bestPriority)
             {
-                chamber.Remove(thing);
-                extracted = thing;
+                bestIndex = i;
+                bestPriority = prio;
+                if (bestPriority == StoragePriority.Unstored)
+                {
+                    break;
+                }
             }
-            else
-            {
-                extracted = thing.SplitOff(toTake);
-            }
-
-            return true;
         }
 
-        return false;
+        if (bestIndex < 0)
+        {
+            return false;
+        }
+
+        Thing selected = chamber[bestIndex];
+        int toTake = Math.Min(count, selected.stackCount);
+        if (toTake == selected.stackCount)
+        {
+            chamber.Remove(selected);
+            extracted = selected;
+        }
+        else
+        {
+            extracted = selected.SplitOff(toTake);
+        }
+
+        return true;
     }
 
     private static bool TryExtractFromChamber(ThingOwner<Thing> chamber, ThingDef def, int count, out Thing? extracted, bool allowRotten = true)
@@ -990,7 +1061,7 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
             return 0;
         }
 
-        TankAllocationPlan plan = PlanInsertionForDef(source.def, source.stackCount);
+        TankAllocationPlan plan = PlanInsertionForThing(source, source.stackCount);
 
         if (plan.TotalAdded <= 0)
         {
@@ -1662,6 +1733,12 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
         settings.filter.allowedHitPointsConfigurable = false;
         settings.filter.allowedQualitiesConfigurable = false;
         settings.filter.CopyAllowancesFrom(LiquidCatalog.ParentFilter);
+        SpecialThingFilterDef? allowRotten = DefDatabase<SpecialThingFilterDef>.GetNamedSilentFail("AllowRotten");
+        if (allowRotten != null)
+        {
+            settings.filter.SetAllow(allowRotten, false);
+        }
+
         return settings;
     }
 

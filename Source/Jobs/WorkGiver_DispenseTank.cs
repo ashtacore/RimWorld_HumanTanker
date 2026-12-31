@@ -48,10 +48,20 @@ public sealed class WorkGiver_DispenseTank : WorkGiver
         StorageSettings chamberSettings)
     {
         Faction expectedFaction = pawn.IsPrisonerOfColony ? Faction.OfPlayer : pawn.Faction;
+        Thing? failedFresh = null;
+        Thing? failedRotten = null;
+
         for (int i = 0; i < chamber.Count; i++)
         {
             Thing sample = chamber[i];
             if (sample == null || sample.Destroyed || sample.stackCount <= 0)
+            {
+                continue;
+            }
+
+            RotStage rotStage = RottableUtility.GetRotStage(sample);
+            bool sampleIsRotten = rotStage != RotStage.Fresh;
+            if (ChamberProbeUtility.MatchesPreviousProbe(sampleIsRotten ? failedRotten : failedFresh, sample, rotStage))
             {
                 continue;
             }
@@ -71,17 +81,20 @@ public sealed class WorkGiver_DispenseTank : WorkGiver
                     out IntVec3 foundCell,
                     needAccurateResult: true))
             {
+                if (sampleIsRotten) failedRotten = sample; else failedFresh = sample;
                 continue;
             }
 
             if (!foundCell.IsValid || !pawn.CanReserveAndReach(foundCell, PathEndMode.ClosestTouch, Danger.Some))
             {
+                if (sampleIsRotten) failedRotten = sample; else failedFresh = sample;
                 continue;
             }
 
             SlotGroup? destGroup = foundCell.GetSlotGroup(pawn.Map);
             if (destGroup == null)
             {
+                if (sampleIsRotten) failedRotten = sample; else failedFresh = sample;
                 continue;
             }
 
@@ -94,6 +107,7 @@ public sealed class WorkGiver_DispenseTank : WorkGiver
             int count = System.Math.Min(extractable, cellSpace);
             if (count <= 0)
             {
+                if (sampleIsRotten) failedRotten = sample; else failedFresh = sample;
                 continue;
             }
 
@@ -104,5 +118,32 @@ public sealed class WorkGiver_DispenseTank : WorkGiver
         }
 
         return null;
+    }
+}
+
+internal static class ChamberProbeUtility
+{
+    public static bool MatchesPreviousProbe(Thing? previous, Thing candidate, RotStage candidateRotStage)
+    {
+        if (previous == null)
+        {
+            return false;
+        }
+
+        if (previous.def != candidate.def
+            || previous.Stuff != candidate.Stuff
+            || RottableUtility.GetRotStage(previous) != candidateRotStage)
+        {
+            return false;
+        }
+
+        if (previous.def.useHitPoints && previous.HitPoints != candidate.HitPoints)
+        {
+            return false;
+        }
+
+        bool prevHasQuality = previous.TryGetQuality(out QualityCategory prevQ);
+        bool candHasQuality = candidate.TryGetQuality(out QualityCategory candQ);
+        return prevHasQuality == candHasQuality && (!prevHasQuality || prevQ == candQ);
     }
 }

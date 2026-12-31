@@ -146,6 +146,8 @@ public sealed class WorkGiver_DrawFromVat : WorkGiver_Scanner
     {
         Faction expectedFaction = pawn.IsPrisonerOfColony ? Faction.OfPlayer : pawn.Faction;
         bool allowRotten = vatPawn.Downed;
+        Thing? failedFresh = null;
+        Thing? failedRotten = null;
 
         for (int i = 0; i < chamber.Count; i++)
         {
@@ -155,9 +157,17 @@ public sealed class WorkGiver_DrawFromVat : WorkGiver_Scanner
                 continue;
             }
 
+            RotStage rotStage = RottableUtility.GetRotStage(sample);
+            bool sampleIsRotten = rotStage != RotStage.Fresh;
+
             // Mobile tanker pawns handle dumping their own rotten contents via WorkGiver_DispenseTank;
             // other pawns only draw rotten fluid out of incapacitated/downed living vats.
-            if (!allowRotten && RottableUtility.GetRotStage(sample) != RotStage.Fresh)
+            if (!allowRotten && sampleIsRotten)
+            {
+                continue;
+            }
+
+            if (ChamberProbeUtility.MatchesPreviousProbe(sampleIsRotten ? failedRotten : failedFresh, sample, rotStage))
             {
                 continue;
             }
@@ -165,6 +175,7 @@ public sealed class WorkGiver_DrawFromVat : WorkGiver_Scanner
             int carrySpace = pawn.carryTracker.AvailableStackSpace(sample.def);
             if (carrySpace <= 0)
             {
+                if (sampleIsRotten) failedRotten = sample; else failedFresh = sample;
                 continue;
             }
 
@@ -181,22 +192,24 @@ public sealed class WorkGiver_DrawFromVat : WorkGiver_Scanner
                     out IntVec3 destCell,
                     needAccurateResult: true))
             {
+                if (sampleIsRotten) failedRotten = sample; else failedFresh = sample;
                 continue;
             }
 
             if (!destCell.IsValid)
             {
+                if (sampleIsRotten) failedRotten = sample; else failedFresh = sample;
                 continue;
             }
 
             SlotGroup? destGroup = destCell.GetSlotGroup(pawn.Map);
             if (destGroup == null)
             {
+                if (sampleIsRotten) failedRotten = sample; else failedFresh = sample;
                 continue;
             }
 
             int destPriority = (int)destGroup.Settings.Priority;
-            bool sampleIsRotten = RottableUtility.GetRotStage(sample) != RotStage.Fresh;
             if (!LivingVatRules.CanDrawFromLivingVat(
                     samePawn: false,
                     sourceHasTank: true,
@@ -208,11 +221,13 @@ public sealed class WorkGiver_DrawFromVat : WorkGiver_Scanner
                     sampleIsRotten: sampleIsRotten,
                     sourceIsDowned: vatPawn.Downed))
             {
+                if (sampleIsRotten) failedRotten = sample; else failedFresh = sample;
                 continue;
             }
 
             if (!pawn.CanReserveAndReach(destCell, PathEndMode.ClosestTouch, Danger.Some, ignoreOtherReservations: forced))
             {
+                if (sampleIsRotten) failedRotten = sample; else failedFresh = sample;
                 continue;
             }
 
@@ -225,6 +240,7 @@ public sealed class WorkGiver_DrawFromVat : WorkGiver_Scanner
             int count = Math.Min(Math.Min(extractable, cellSpace), carrySpace);
             if (count <= 0)
             {
+                if (sampleIsRotten) failedRotten = sample; else failedFresh = sample;
                 continue;
             }
 
