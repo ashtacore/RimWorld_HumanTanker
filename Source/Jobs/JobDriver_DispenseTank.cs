@@ -78,7 +78,7 @@ public sealed class JobDriver_DispenseTank : JobDriver
             }
 
             int remaining = ComputeDispenseCount(tank, targetDef, map, TargetA.Cell, job.count);
-            StoragePriority destPriority = GetCellPriority(map, TargetA.Cell, targetDef);
+            StoragePriority destPriority = GetCellPriority(map, TargetA.Cell, targetDef, tank);
             while (remaining > 0)
             {
                 int batch = Math.Min(remaining, targetDef.stackLimit);
@@ -124,7 +124,7 @@ public sealed class JobDriver_DispenseTank : JobDriver
 
         bool forbidden = TargetA.Cell.IsForbidden(pawn)
             || (pawn.IsPrisonerOfColony && !PrisonExpandedBridge.IsCellAllowedForPrisoner(pawn, TargetA.Cell));
-        StoragePriority destPriority = GetCellPriority(map, TargetA.Cell, targetDef);
+        StoragePriority destPriority = GetCellPriority(map, TargetA.Cell, targetDef, tank);
         int available = ComputeDispenseCount(tank, targetDef, map, TargetA.Cell, job.count, destPriority);
 
         return !TankJobGuardRules.IsDispenseDestinationValidMidJob(
@@ -137,7 +137,7 @@ public sealed class JobDriver_DispenseTank : JobDriver
 
     private int ComputeDispenseCount(Hediff_HumanTank tank, ThingDef def, Map map, IntVec3 cell, int jobCount)
     {
-        return ComputeDispenseCount(tank, def, map, cell, jobCount, GetCellPriority(map, cell, def));
+        return ComputeDispenseCount(tank, def, map, cell, jobCount, GetCellPriority(map, cell, def, tank));
     }
 
     private static int ComputeDispenseCount(
@@ -164,7 +164,7 @@ public sealed class JobDriver_DispenseTank : JobDriver
         return Math.Min(cap, Math.Max(0, cellSpace));
     }
 
-    private StoragePriority GetCellPriority(Map map, IntVec3 cell, ThingDef def)
+    private StoragePriority GetCellPriority(Map map, IntVec3 cell, ThingDef def, Hediff_HumanTank tank)
     {
         SlotGroup? group = cell.GetSlotGroup(map);
         if (group == null || group.parent == null || !group.parent.HaulDestinationEnabled)
@@ -178,12 +178,7 @@ public sealed class JobDriver_DispenseTank : JobDriver
             return StoragePriority.Unstored;
         }
 
-        if (!group.Settings.AllowedToAccept(def))
-        {
-            return StoragePriority.Unstored;
-        }
-
-        if (def.HasComp(typeof(CompRottable)) && !group.Settings.filter.Allows(SpecialThingFilterDefOf.AllowFresh))
+        if (!tank.HasStoredSampleAcceptedBy(def, group.Settings))
         {
             return StoragePriority.Unstored;
         }

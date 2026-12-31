@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using HumanTanker.Core;
 using HumanTanker.Implants;
+using HumanTanker.Integrations;
 using RimWorld;
 using Verse;
 using Verse.AI;
@@ -76,6 +77,13 @@ public sealed class WorkGiver_DrawFromVat : WorkGiver_Scanner
             return null;
         }
 
+        if (pawn.IsPrisonerOfColony
+            && (!PrisonExpandedBridge.AllowsTankWork(pawn)
+                || !PrisonExpandedBridge.IsCellAllowedForPrisoner(pawn, vatPawn.Position)))
+        {
+            return null;
+        }
+
         if (!TankJobGuardRules.IsVatTargetUsable(
                 isSpawned: vatPawn.Spawned,
                 isDead: vatPawn.Dead,
@@ -88,7 +96,7 @@ public sealed class WorkGiver_DrawFromVat : WorkGiver_Scanner
             return null;
         }
 
-        if (!forced && vatPawn.IsForbidden(pawn))
+        if (!forced && (vatPawn.IsForbidden(pawn) || (pawn.IsPrisonerOfColony && vatPawn.IsForbidden(Faction.OfPlayer))))
         {
             return null;
         }
@@ -152,7 +160,7 @@ public sealed class WorkGiver_DrawFromVat : WorkGiver_Scanner
             : StoragePriority.Unstored;
 
         Faction expectedFaction = pawn.IsPrisonerOfColony ? Faction.OfPlayer : pawn.Faction;
-        if (!StoreUtility.TryFindBestBetterStoreCellFor(
+        if (!PrisonExpandedBridge.TryFindBestBetterStoreCell(
                 sample,
                 pawn,
                 pawn.Map,
