@@ -5,11 +5,11 @@ Why haul chemfuel, milk, nutrient paste, wort, beer, or hemogen one awkward arml
 [b]Requires only Harmony (1.7)[/b] — safe to add mid-save.
 
 [h1]Getting Started[/h1]
-[list=1]
+[olist]
 [*]Research [b]Prosthetics[/b] (Basic Tank, Auto-Feed, Fermentation) or [b]Bionics[/b] (Dual Tank, Refrigeration, Compression Valve, Multi-Feeder Manifold).
 [*]Craft the implant and install it on a colonist's or prisoner's [b]Stomach[/b] (Dual Tank also lets you choose Left or Right Kidney).
 [*]Open the pawn's new [b]Tank[/b] tab to pick allowed liquids, storage priority, fill cap %, and chamber linking.
-[/list]
+[/olist]
 
 [h1]Implants & Modular Attachments[/h1]
 [img]https://raw.githubusercontent.com/ashtacore/RimWorld_HumanTanker/main/docs/workshop/infographic-implants.png[/img]
@@ -17,7 +17,7 @@ Why haul chemfuel, milk, nutrient paste, wort, beer, or hemogen one awkward arml
 [*][b]Basic Liquid Tank (Prosthetics):[/b] 10 L stomach reservoir (1 kg item mass = 1 L). Supports vanilla, Biotech, and modded liquids automatically.
 [*][b]Dual Liquid Tank (Bionics):[/b] 20 L twin chambers for two separate fluids or linked 2x capacity of one fluid. Surgery harvests an intact chosen kidney for reuse, or occupies an already-missing kidney slot (blocked at 0 kidneys).
 [*][b]Auto-Feed Module (Prosthetics):[/b] Automatically digests nutritious tank liquids (and Hemogen) at 30% need, bypassing the -15% feeding penalty while obeying ideology & meal rules.
-[*][b]Fermentation Module (Prosthetics):[/b] Brews Wort into Beer in 6 days on the move, plus VEF ItemProcessor & Processor Framework modded alcohols automatically.
+[*][b]Fermentation Module (Prosthetics):[/b] Brews Wort into Beer in 6 days on the move, plus VEF PipeSystem & Processor Framework modded alcohols automatically.
 [*][b]Refrigeration Unit (Bionics):[/b] Stops perishable tank liquids from rotting while shifting host comfortable temperature +9C warmer.
 [*][b]Compression Valve (Bionics):[/b] Doubles capacity (up to 40 L on a Dual Tank), with 1.35x chemfuel detonation blast if punctured.
 [*][b]Multi-Feeder Manifold (Bionics):[/b] Lets up to 3 colonists drink simultaneously via pressurized hoses at 2.5x speed (or 2 while the tanker works or milks). Drafted tankers are strictly protected.
@@ -33,7 +33,7 @@ Refuel chemfuel generators and fueled benches directly from the tank at 1.75x sp
 [img]https://raw.githubusercontent.com/ashtacore/RimWorld_HumanTanker/main/docs/workshop/gif-plumbing-refuel.gif[/img]
 
 [h2]Explosive Chemfuel Risk[/h2]
-Carrying 400 pressurized chemfuel in your abdomen is great logistics—until a bullet punctures the stomach (or Dual Tank kidney). Detonations scale up to 7.9 tiles (x1.35 compressed) with bone shrapnel and vaporize every organ and prosthetic on the corpse.
+Carrying 400 pressurized chemfuel in your abdomen is great logistics—until a bullet punctures the stomach (or Dual Tank kidney). Detonations amplify by 1.35x when compressed (capped at a 7.9-tile fire blast plus +2.0-tile bone shrapnel) and vaporize every organ and prosthetic on the corpse.
 [img]https://raw.githubusercontent.com/ashtacore/RimWorld_HumanTanker/main/docs/workshop/gif-chemfuel-detonation.gif[/img]
 
 [h2]Custom Tank Storage Tab & Live Mod Settings[/h2]
@@ -58,7 +58,7 @@ Zero hard dependencies beyond [b]Harmony[/b]. Auto-integrates with [b]VEF PipeSy
 Yes! Existing pawns are untouched until you craft and install a tank.
 
 [b]Q: What happens when milk or paste starts to rot inside an unrefrigerated tank?[/b]
-Rotten stacks extract individually so tanks never lock up, nobody tries to drink spoiled paste from them, and tankers automatically dump spoiled liquid—or you can hit [b]Vent tank[/b] anytime.
+Rotten stacks extract individually so tanks never lock up, nobody tries to drink spoiled paste from them, and tankers automatically dispense spoiled liquid to any rotten-accepting stockpile or dumping zone—or you can hit [b]Vent tank[/b] anytime.
 
 [b]Q: Can I install a Dual Tank on a pawn who is already missing a kidney?[/b]
 Yes! Since we only need the cavity space, you can install it directly into a missing kidney side or harvest an intact kidney for reuse (blocked only if it would leave zero kidneys).
@@ -67,7 +67,7 @@ Yes! Since we only need the cavity space, you can install it directly into a mis
 Never. Drafted pawns, emergency jobs, mental states, and forced player orders are strictly protected.
 
 [b]Q: Does it support modded drinks and alcohols?[/b]
-Yes—liquid support is data-driven by mass/properties, and the Fermentation Module automatically discovers VEF ItemProcessor and Processor Framework alcohol recipes.
+Yes—liquid support is data-driven by mass/properties, and the Fermentation Module automatically discovers VEF PipeSystem and Processor Framework alcohol recipes.
 
 [b]Q: How is TPS performance?[/b]
 Built with an O(1) tanker registry, cached pipe-endpoint lookups, throttled checks, and zero per-tick LINQ allocations.

@@ -30,7 +30,7 @@ Why haul chemfuel, milk, nutrient paste, wort, beer, or hemogen one awkward arml
 - **Dual Liquid Tank *(Bionics)*** — `20 L` twin-chamber reservoir occupying the stomach and one kidney cavity. Store two separate fluids or link chambers for `2×` of one fluid. Surgery cleanly harvests an intact chosen kidney for reuse—or occupies an already-missing kidney slot (blocked if it would leave zero kidneys).
 - **Five Stackable Tank Attachments:**
   - **Auto-Feed Module *(Prosthetics)*** — Automatically digests nutritious tank liquids (and Hemogen) at `30%` need, bypassing the tank's `-15%` non-autofeed nutrition penalty while respecting ideology and meal preferences.
-  - **Fermentation Module *(Prosthetics)*** — Ferments `Wort → Beer` inside the host in `6 days`, plus VEF `ItemProcessor` and Processor Framework modded alcohols automatically.
+  - **Fermentation Module *(Prosthetics)*** — Ferments `Wort → Beer` inside the host in `6 days`, plus VEF `PipeSystem` and Processor Framework modded alcohols automatically.
   - **Refrigeration Unit *(Bionics)*** — Completely stops perishable tank fluids from rotting at the cost of shifting the host's comfortable temperature band `+9°C` warmer.
   - **Compression Valve *(Bionics)*** — Doubles capacity (`20 L` Basic / `40 L` Dual), with an amplified `1.35×` chemfuel detonation radius if punctured.
   - **Multi-Feeder Manifold *(Bionics)*** — Allows up to **3 pawns** to feed directly from the tanker via pressurized hoses at `2.5×` speed (or **2 pawns** while the tanker is milking or working). Drafted tankers are strictly protected from combat interruption.
@@ -61,7 +61,7 @@ Storing hundreds of units of pressurized chemfuel inside a colonist's torso is e
 </p>
 
 ### Custom Tank Storage Tab & Full Mod Settings
-Manage Chamber A / Chamber B filters, chamber linking, capacity limit %, refrigerated PipeNet pulling, and emergency **Vent tank** dumping right on the pawn—plus tune every capacity, movement curve, carry penalty, blast multiplier, mood thought, and dedicated work-column option live in Mod Settings.
+Manage Chamber A / Chamber B filters, chamber linking, capacity limit %, refrigerated PipeNet pulling, and emergency **Vent tank** dumping right on the pawn—plus tune every capacity, movement curve, carry penalty, blast multiplier, and mood thought live in Mod Settings (and optionally enable dedicated Tank Fill / Dispense work columns, which takes effect on restart).
 
 <p align="center">
   <img src="docs/workshop/shot-tank-storage-ui.png" alt="ITab_TankStorage dual-chamber interface and Vent Tank gizmo" width="760">
@@ -104,7 +104,7 @@ Yes. Existing colonists and prisoners are untouched until you craft and install 
 Uninstall all tanks and remove crafted tank items first, then remove the mod (as with any implant mod).
 
 **Q: What happens if milk or nutrient paste starts to rot inside an unrefrigerated tank?**
-Rotten stacks are extracted individually—tankers won't lock up, other pawns won't try to drink rotten paste from them, and tankers automatically dump spoiled liquid when they find a clean spot or you hit **Vent tank**.
+Rotten stacks are extracted individually—tankers won't lock up, other pawns won't try to drink rotten paste from them, and tankers automatically dispense spoiled liquid to any rotten-accepting stockpile or dumping zone (or you can hit **Vent tank** anytime).
 
 **Q: Can I install a Dual Tank on a pawn who already lost a kidney?**
 Yes! The surgery justifies removing a kidney to make cavity space, so if one kidney is already missing you can install the Dual Tank right into that empty side—or harvest an intact kidney for reuse. Surgery is blocked only if it would leave the pawn with zero kidneys.
@@ -113,7 +113,7 @@ Yes! The surgery justifies removing a kidney to make cavity space, so if one kid
 Never. Drafted pawns, combat/emergency jobs, mental states, and `playerForced` orders are strictly protected.
 
 **Q: Does it work with modded drinks and alcohols?**
-Yes—liquid eligibility is data-driven by mass and item properties (`1 kg = 1 L`), and the Fermentation Module auto-discovers VEF `ItemProcessor` and Processor Framework alcohol recipes.
+Yes—liquid eligibility is data-driven by mass and item properties (`1 kg = 1 L`), and the Fermentation Module auto-discovers VEF `PipeSystem` and Processor Framework alcohol recipes.
 
 **Q: How is late-game TPS?**
 Built with an `O(1)` static tanker registry, cached pipe-endpoint Def lists, throttled periodic checks, and zero per-tick LINQ allocations.
@@ -126,7 +126,7 @@ AI tools were used during development to assist with C# implementation, unit tes
 
 ---
 
-## Development: Build & Test
+## Build and Test
 
 Requires **RimWorld 1.7**, **Harmony 3**, and the **.NET 10 SDK**. Override local paths with `-p:RimWorldDir=...` and `-p:HarmonyDir=...` if needed:
 
