@@ -56,11 +56,6 @@ public sealed class WorkGiver_PipeTransfer : WorkGiver_Scanner
             return default;
         }
 
-        if (pawn.IsPrisonerOfColony && !PrisonExpandedBridge.IsCellAllowedForPrisoner(pawn, t.Position))
-        {
-            return default;
-        }
-
         if (!PipeSystemBridge.IsValidPipeAccessBuilding(t))
         {
             return default;

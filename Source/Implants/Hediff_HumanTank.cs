@@ -602,6 +602,39 @@ public sealed class Hediff_HumanTank : Hediff_AddedPart, IThingHolder, IStoreSet
         return total;
     }
 
+    public bool HasStoredSampleAcceptedBy(ThingDef? def, StorageSettings? destinationSettings)
+    {
+        if (def == null || destinationSettings == null)
+        {
+            return false;
+        }
+
+        StoragePriority destPriority = destinationSettings.Priority;
+        if (GetChamberEffectivePriority(0, def) < destPriority
+            && HasAcceptedSampleInChamber(_chamberA, def, destinationSettings))
+        {
+            return true;
+        }
+
+        return IsDualTank
+            && GetChamberEffectivePriority(1, def) < destPriority
+            && HasAcceptedSampleInChamber(_chamberB, def, destinationSettings);
+    }
+
+    private static bool HasAcceptedSampleInChamber(ThingOwner<Thing> chamber, ThingDef def, StorageSettings destinationSettings)
+    {
+        for (int i = 0; i < chamber.Count; i++)
+        {
+            Thing thing = chamber[i];
+            if (thing != null && !thing.Destroyed && thing.stackCount > 0 && thing.def == def && destinationSettings.AllowedToAccept(thing))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public ThingDef? FindFirstMatchingFuelDef(ThingFilter? fuelFilter)
     {
         if (fuelFilter == null)

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using HumanTanker.Core;
 using HumanTanker.Implants;
+using HumanTanker.Integrations;
 using RimWorld;
 using Verse;
 using Verse.AI;
@@ -19,6 +20,7 @@ public sealed class JobDriver_DrawFromVat : JobDriver
     protected override IEnumerable<Toil> MakeNewToils()
     {
         this.FailOn(() => !TargetB.Cell.IsValid || pawn.Map == null);
+        this.FailOn(() => pawn.IsPrisonerOfColony && pawn.IsHashIntervalTick(30) && !PrisonExpandedBridge.AllowsTankWork(pawn));
 
         Toil gotoVat = Toils_Goto.GotoThing(TargetIndex.A, PathEndMode.Touch)
             .FailOnDespawnedOrNull(TargetIndex.A)
@@ -107,7 +109,8 @@ public sealed class JobDriver_DrawFromVat : JobDriver
             }
         };
 
-        Toil gotoDest = Toils_Goto.GotoCell(TargetIndex.B, PathEndMode.ClosestTouch);
+        Toil gotoDest = Toils_Goto.GotoCell(TargetIndex.B, PathEndMode.ClosestTouch)
+            .FailOn(() => pawn.IsPrisonerOfColony && !PrisonExpandedBridge.IsCellAllowedForPrisoner(pawn, TargetB.Cell));
         Toil placeHauled = Toils_Haul.PlaceHauledThingInCell(TargetIndex.B, gotoDest, storageMode: true);
 
         yield return gotoVat;
@@ -124,7 +127,12 @@ public sealed class JobDriver_DrawFromVat : JobDriver
             return true;
         }
 
-        if (!job.playerForced && vatPawn.IsForbidden(pawn))
+        if (!job.playerForced && (vatPawn.IsForbidden(pawn) || (pawn.IsPrisonerOfColony && vatPawn.IsForbidden(Faction.OfPlayer))))
+        {
+            return true;
+        }
+
+        if (pawn.IsPrisonerOfColony && !PrisonExpandedBridge.IsCellAllowedForPrisoner(pawn, vatPawn.Position))
         {
             return true;
         }
@@ -147,7 +155,9 @@ public sealed class JobDriver_DrawFromVat : JobDriver
             return true;
         }
 
-        if (TargetB.Cell.IsForbidden(pawn) || TargetB.Cell.ContainsStaticFire(map))
+        if (TargetB.Cell.IsForbidden(pawn)
+            || TargetB.Cell.ContainsStaticFire(map)
+            || (pawn.IsPrisonerOfColony && !PrisonExpandedBridge.IsCellAllowedForPrisoner(pawn, TargetB.Cell)))
         {
             return true;
         }

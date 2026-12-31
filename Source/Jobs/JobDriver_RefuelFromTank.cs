@@ -106,7 +106,7 @@ public sealed class JobDriver_RefuelFromTank : JobDriver
         Thing? target = TargetA.Thing;
         Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
         CompRefuelable? comp = target?.TryGetComp<CompRefuelable>();
-        if (target == null || tank == null || comp == null)
+        if (target == null || !target.Spawned || target.Destroyed || tank == null || comp == null)
         {
             return true;
         }
