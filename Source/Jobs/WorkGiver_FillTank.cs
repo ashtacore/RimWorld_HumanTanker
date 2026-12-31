@@ -11,8 +11,6 @@ namespace HumanTanker.Jobs;
 
 public sealed class WorkGiver_FillTank : WorkGiver_Scanner
 {
-    public override ThingRequest PotentialWorkThingRequest => ThingRequest.ForGroup(ThingRequestGroup.HaulableEver);
-
     public override PathEndMode PathEndMode => PathEndMode.ClosestTouch;
 
     public override bool ShouldSkip(Pawn pawn, bool forced = false)
@@ -23,7 +21,35 @@ public sealed class WorkGiver_FillTank : WorkGiver_Scanner
         }
 
         Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
-        return tank == null || tank.RemainingEffectiveCapacityLiters < TankMath.MinUnitLiters;
+        return tank == null
+            || tank.RemainingEffectiveCapacityLiters < TankMath.MinUnitLiters
+            || !LiquidCatalog.HasAnyAllowedLiquidOnMap(pawn.Map, tank);
+    }
+
+    public override IEnumerable<Thing> PotentialWorkThingsGlobal(Pawn pawn)
+    {
+        Map? map = pawn?.Map;
+        Hediff_HumanTank? tank = TankUtility.TryGetTank(pawn);
+        if (map == null || tank == null)
+        {
+            yield break;
+        }
+
+        IReadOnlyList<ThingDef> defs = LiquidCatalog.LiquidDefs;
+        for (int i = 0; i < defs.Count; i++)
+        {
+            ThingDef def = defs[i];
+            if (!tank.AllowsLiquid(def))
+            {
+                continue;
+            }
+
+            List<Thing> things = map.listerThings.ThingsOfDef(def);
+            for (int j = 0; j < things.Count; j++)
+            {
+                yield return things[j];
+            }
+        }
     }
 
     public override bool HasJobOnThing(Pawn pawn, Thing t, bool forced = false)
@@ -88,7 +114,7 @@ public sealed class WorkGiver_FillTank : WorkGiver_Scanner
                     || other.IsBurning()
                     || IsThingForbiddenForActor(pawn, other)
                     || !PrisonExpandedBridge.IsCellAllowed(in sectorCtx, other.Position)
-                    || !tank.AllowsLiquid(other))
+                    || tank.EstimateCanAddCount(other, 1) <= 0)
                 {
                     continue;
                 }

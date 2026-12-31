@@ -12,7 +12,8 @@ public sealed class WorkGiver_PipeTransfer : WorkGiver_Scanner
 {
     private readonly record struct PipeJobPlan(PipeTransferDecision Decision, ThingDef? LiquidDef);
 
-    public override ThingRequest PotentialWorkThingRequest => ThingRequest.ForGroup(ThingRequestGroup.BuildingArtificial);
+    // Reusable per-scan scratch list to avoid allocating a List<PipeNetHandle> on every HasJobOnThing probe
+    private static readonly List<PipeNetHandle> PipeScratch = new(2);
 
     public override PathEndMode PathEndMode => PathEndMode.Touch;
 
@@ -23,7 +24,28 @@ public sealed class WorkGiver_PipeTransfer : WorkGiver_Scanner
             return true;
         }
 
-        return !PipeSystemBridge.IsAvailable || !TankUtility.HasTank(pawn);
+        return !PipeSystemBridge.IsAvailable
+            || !TankUtility.HasTank(pawn)
+            || !PipeSystemBridge.HasAnyPipeAccessBuildingOnMap(pawn.Map);
+    }
+
+    public override IEnumerable<Thing> PotentialWorkThingsGlobal(Pawn pawn)
+    {
+        Map? map = pawn?.Map;
+        if (map == null || !PipeSystemBridge.IsAvailable)
+        {
+            yield break;
+        }
+
+        IReadOnlyList<ThingDef> defs = PipeSystemBridge.GetPipeAccessBuildingDefs();
+        for (int i = 0; i < defs.Count; i++)
+        {
+            List<Thing> things = map.listerThings.ThingsOfDef(defs[i]);
+            for (int j = 0; j < things.Count; j++)
+            {
+                yield return things[j];
+            }
+        }
     }
 
     public override bool HasJobOnThing(Pawn pawn, Thing t, bool forced = false)
@@ -67,7 +89,7 @@ public sealed class WorkGiver_PipeTransfer : WorkGiver_Scanner
             return default;
         }
 
-        List<PipeNetHandle> handles = new(2);
+        List<PipeNetHandle> handles = PipeScratch;
         if (!PipeSystemBridge.TryGetPipeNets(t, handles))
         {
             return default;

@@ -15,6 +15,7 @@ namespace HumanTanker.Patches;
 internal static class DirectTankFeedHelper
 {
     private const float PreferTankerMaxDistSq = 225f; // 15 tiles when comparing against vanilla food
+    private static readonly List<Pawn> MapTankersScratch = new(8);
 
     public static bool IsColonyFoodConsumer(Pawn? pawn)
     {
@@ -30,7 +31,7 @@ internal static class DirectTankFeedHelper
     {
         selectedFoodDef = null;
         Map? map = hungryPawn?.Map;
-        if (hungryPawn == null || map == null || hungryPawn.Dead || hungryPawn.Drafted || hungryPawn.needs?.food == null)
+        if (hungryPawn == null || map == null || hungryPawn.Dead || hungryPawn.Drafted || hungryPawn.needs?.food == null || !TankUtility.HasAnyTankOnMap(map))
         {
             return null;
         }
@@ -39,9 +40,8 @@ internal static class DirectTankFeedHelper
         float bestOptimality = minOptimality;
         IntVec3 origin = hungryPawn.Position;
 
-        CheckPawnList(map.mapPawns.FreeColonistsSpawned, hungryPawn, origin, careIfNotAcceptableForTitle, maxDistanceSquared, ref bestTanker, ref selectedFoodDef, ref bestOptimality);
-        CheckPawnList(map.mapPawns.SlavesOfColonySpawned, hungryPawn, origin, careIfNotAcceptableForTitle, maxDistanceSquared, ref bestTanker, ref selectedFoodDef, ref bestOptimality);
-        CheckPawnList(map.mapPawns.PrisonersOfColonySpawned, hungryPawn, origin, careIfNotAcceptableForTitle, maxDistanceSquared, ref bestTanker, ref selectedFoodDef, ref bestOptimality);
+        TankUtility.FillMapTankers(map, MapTankersScratch);
+        CheckPawnList(MapTankersScratch, hungryPawn, origin, careIfNotAcceptableForTitle, maxDistanceSquared, ref bestTanker, ref selectedFoodDef, ref bestOptimality);
 
         return bestTanker;
     }
@@ -59,7 +59,9 @@ internal static class DirectTankFeedHelper
         for (int i = 0; i < candidates.Count; i++)
         {
             Pawn tanker = candidates[i];
-            if (tanker == null || tanker == hungryPawn)
+            if (tanker == null
+                || tanker == hungryPawn
+                || (!tanker.IsColonist && !tanker.IsSlaveOfColony && !tanker.IsPrisonerOfColony))
             {
                 continue;
             }
@@ -365,7 +367,7 @@ public static class Patch_JobGiver_GetFood_DirectTankFeed
 
     public static void Postfix(JobGiver_GetFood __instance, Pawn pawn, ref Job? __result, bool __runOriginal)
     {
-        if (!__runOriginal || pawn == null || pawn.Dead || pawn.Drafted || pawn.Downed || pawn.Map == null)
+        if (!__runOriginal || pawn == null || pawn.Dead || pawn.Drafted || pawn.Downed || pawn.Map == null || !TankUtility.HasAnyTankOnMap(pawn.Map))
         {
             return;
         }

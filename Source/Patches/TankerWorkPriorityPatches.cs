@@ -29,6 +29,7 @@ public readonly struct BillScanContext
 internal static class TankerWorkAffinity
 {
     private static readonly TankerDeferralTracker Tracker = new();
+    private static readonly List<Pawn> MapTankersScratch = new(8);
     private static Game? _lastGame;
 
     [ThreadStatic]
@@ -63,6 +64,11 @@ internal static class TankerWorkAffinity
             return false;
         }
 
+        if (!TankUtility.HasAnyTankOnMap(candidate.Map))
+        {
+            return false;
+        }
+
         if (candidate.workSettings is not { EverWork: true })
         {
             return false;
@@ -87,11 +93,12 @@ internal static class TankerWorkAffinity
         int bestTankerPriority = int.MaxValue;
         float bestDistSq = float.MaxValue;
 
-        List<Pawn> colonists = map.mapPawns.FreeColonistsSpawned;
-        for (int i = 0; i < colonists.Count; i++)
+        TankUtility.FillMapTankers(map, MapTankersScratch);
+        for (int i = 0; i < MapTankersScratch.Count; i++)
         {
-            Pawn other = colonists[i];
+            Pawn other = MapTankersScratch[i];
             if (other == candidate
+                || !other.IsFreeColonist
                 || other.Dead
                 || other.Downed
                 || other.Drafted
@@ -219,7 +226,7 @@ public static class Patch_WorkGiver_Refuel_TankerPreference
 {
     public static void Postfix(WorkGiver_Refuel __instance, Pawn pawn, Thing t, bool forced, ref bool __result, bool __runOriginal)
     {
-        if (!__runOriginal || !__result || forced || pawn == null || t == null)
+        if (!__runOriginal || !__result || forced || pawn == null || t == null || !TankUtility.HasAnyTankOnMap(pawn.Map))
         {
             return;
         }
@@ -267,7 +274,7 @@ public static class Patch_WorkGiver_Milk_TankerPreference
 {
     public static void Postfix(WorkGiver_GatherAnimalBodyResources __instance, Pawn pawn, Thing t, bool forced, ref bool __result, bool __runOriginal)
     {
-        if (!__runOriginal || !__result || forced || __instance is not WorkGiver_Milk || pawn == null || t is not Pawn animal)
+        if (!__runOriginal || !__result || forced || __instance is not WorkGiver_Milk || pawn == null || t is not Pawn animal || !TankUtility.HasAnyTankOnMap(pawn.Map))
         {
             return;
         }
@@ -305,7 +312,7 @@ public static class Patch_Bill_LiquidCraft_TankerPreference
 {
     public static void Postfix(Bill __instance, Pawn p, ref bool __result, bool __runOriginal)
     {
-        if (!__runOriginal || !__result || p == null || p.Drafted)
+        if (!__runOriginal || !__result || p == null || p.Drafted || !TankUtility.HasAnyTankOnMap(p.Map))
         {
             return;
         }

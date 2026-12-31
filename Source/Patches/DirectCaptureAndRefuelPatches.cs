@@ -170,9 +170,11 @@ public static class Patch_GenPlace_DirectCaptureIntercept
 [HarmonyPatch(typeof(RefuelWorkGiverUtility), nameof(RefuelWorkGiverUtility.CanRefuel), typeof(Pawn), typeof(Thing), typeof(bool))]
 public static class Patch_RefuelWorkGiverUtility_CanRefuel
 {
+    private static readonly List<Pawn> MapTankersScratch = new(8);
+
     public static void Postfix(Pawn pawn, Thing t, bool forced, ref bool __result, bool __runOriginal)
     {
-        if (!__runOriginal || __result || pawn == null || t == null)
+        if (!__runOriginal || __result || pawn == null || t == null || !TankUtility.HasAnyTankOnMap(pawn.Map))
         {
             return;
         }
@@ -242,7 +244,7 @@ public static class Patch_RefuelWorkGiverUtility_CanRefuel
 
     internal static Pawn? FindFuelVatForRefuel(Pawn pawn, Thing t, bool forced)
     {
-        if (pawn.Map == null || !IsRefuelableReadyForActor(pawn, t, forced, out CompRefuelable? comp) || comp?.Props.fuelFilter == null)
+        if (pawn.Map == null || !TankUtility.HasAnyTankOnMap(pawn.Map) || !IsRefuelableReadyForActor(pawn, t, forced, out CompRefuelable? comp) || comp?.Props.fuelFilter == null)
         {
             return null;
         }
@@ -257,9 +259,8 @@ public static class Patch_RefuelWorkGiverUtility_CanRefuel
         float bestDistSq = float.MaxValue;
         IntVec3 origin = t.Position;
 
-        ScanVatListForFuel(pawn.Map.mapPawns.FreeColonistsSpawned, pawn, comp, needed, forced, origin, ref bestVat, ref bestDistSq);
-        ScanVatListForFuel(pawn.Map.mapPawns.SlavesOfColonySpawned, pawn, comp, needed, forced, origin, ref bestVat, ref bestDistSq);
-        ScanVatListForFuel(pawn.Map.mapPawns.PrisonersOfColonySpawned, pawn, comp, needed, forced, origin, ref bestVat, ref bestDistSq);
+        TankUtility.FillMapTankers(pawn.Map, MapTankersScratch);
+        ScanVatListForFuel(MapTankersScratch, pawn, comp, needed, forced, origin, ref bestVat, ref bestDistSq);
 
         return bestVat;
     }
@@ -277,7 +278,9 @@ public static class Patch_RefuelWorkGiverUtility_CanRefuel
         for (int i = 0; i < candidates.Count; i++)
         {
             Pawn vat = candidates[i];
-            if (vat == null || vat == worker)
+            if (vat == null
+                || vat == worker
+                || (!vat.IsColonist && !vat.IsSlaveOfColony && !vat.IsPrisonerOfColony))
             {
                 continue;
             }
@@ -363,7 +366,7 @@ public static class Patch_RefuelWorkGiverUtility_RefuelJob
 
     public static bool Prefix(Pawn pawn, Thing t, bool forced, ref Job? __result)
     {
-        if (pawn == null || t == null)
+        if (pawn == null || t == null || !TankUtility.HasAnyTankOnMap(pawn.Map))
         {
             return true;
         }
