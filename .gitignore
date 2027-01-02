@@ -8,3 +8,8 @@
 *.zip
 *.rws
 *.log
+
+# Python test runner cache
+__pycache__/
+*.py[cod]
+
