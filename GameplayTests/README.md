@@ -18,7 +18,7 @@ python "$harness/runner/run_suite.py" --suite (Resolve-Path "GameplayTests/suite
 
 ```powershell
 $harness = if ($env:RIM_TEST_HARNESS_DIR) { $env:RIM_TEST_HARNESS_DIR } else { "D:/Programming/RimWorld-Modding/RimTestHarness" }
-python "$harness/runner/run_suite.py" --suite (Resolve-Path "GameplayTests/suite.py").Path --extra-mods ashtacore.optimalweapons,ashtacore.optimalpower,ashtacore.optimalhunting
+python "$harness/runner/run_suite.py" --suite (Resolve-Path "GameplayTests/suite.py").Path --extra-mods "ashtacore.optimalweapons,ashtacore.optimalpower,ashtacore.optimalhunting,ludeon.rimworld.biotech"
 ```
 
 Exits `0` when all scenarios pass with `0` red errors, and writes `results.json`, `junit.xml`, and `summary.md` under `RimTestHarness/runs/`.

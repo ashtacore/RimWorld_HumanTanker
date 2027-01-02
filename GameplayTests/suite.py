@@ -19,6 +19,8 @@ def _load_early(client: GabpClient) -> tuple[int, int]:
             "ignoreModCompatibility": True,
         },
     )
+    # Remove loose survival meals on the map so Auto-Feed and direct-feeding tests cannot confound with floor meals
+    client.tool_payload("harness/destroy_thing", {"defName": "MealSurvivalPack"})
     alice = client.tool_payload("harness/configure_pawn", {"pawnName": "Alice", "healAll": True, "dressBasic": True})
     return int(alice["x"]), int(alice["z"])
 
@@ -107,10 +109,8 @@ def scenario_fermentation_advances_wort(client: GabpClient) -> dict:
 
 
 def scenario_direct_pressurized_feeding_from_tanker(client: GabpClient) -> dict:
-    """Hungry colonists (Bob, Cara) directly feed from Alice's filled Milk tank with Multi-Feeder Manifold."""
+    """Hungry colonists (Bob, Cara) simultaneously drink from Alice's Multi-Feeder Milk tank."""
     cx, cz = _load_early(client)
-    # Remove loose survival meals on the map so hungry colonists can only feed from Alice's tank
-    client.tool_payload("harness/destroy_thing", {"defName": "MealSurvivalPack"})
     client.tool_payload(
         "harness/configure_pawn",
         {"pawnName": "Alice", "teleportX": cx, "teleportZ": cz},
@@ -119,7 +119,8 @@ def scenario_direct_pressurized_feeding_from_tanker(client: GabpClient) -> dict:
         "harness/add_hediff",
         {"pawnName": "Alice", "hediffDefName": "HumanTanker_BasicTank", "bodyPartDefName": "Stomach"},
     )
-    client.tool_payload("humantanker/set_tank_attachments", {"pawnName": "Alice", "multiFeeder": True})
+    attach_res = client.tool_payload("humantanker/set_tank_attachments", {"pawnName": "Alice", "multiFeeder": True})
+    assert attach_res.get("hasMultiFeeder") is True, f"Expected hasMultiFeeder=True, got {attach_res}"
     fill_res = client.tool_payload("humantanker/fill_tank", {"pawnName": "Alice", "thingDefName": "Milk", "count": 60})
     liters_before = float(fill_res["storedLiters"])
     assert liters_before > 0.0, f"Expected Milk stored in Alice's tank, got {fill_res}"
@@ -127,11 +128,27 @@ def scenario_direct_pressurized_feeding_from_tanker(client: GabpClient) -> dict:
     for idx, hungry in enumerate(("Bob", "Cara")):
         client.tool_payload(
             "harness/configure_pawn",
-            {"pawnName": hungry, "teleportX": cx + 2 + idx, "teleportZ": cz},
+            {"pawnName": hungry, "teleportX": cx + 1 + idx, "teleportZ": cz},
         )
         client.tool_payload("harness/set_need", {"pawnName": hungry, "needDefName": "Food", "levelPct": 0.15})
 
-    res = play_ticks(client, min_ticks=800, speed="Superfast", chunk_ms=4000)
+    # Poll short Fast chunks first to observe simultaneous Multi-Feeder concurrency (>= 2 active feeders)
+    max_concurrent_feeders = 0
+    total_ticks = 0
+    for _ in range(6):
+        step = play_ticks(client, min_ticks=50, speed="Fast", chunk_ms=1200)
+        total_ticks += int(step["advancedTicks"])
+        tstate = client.tool_payload("humantanker/get_tank_state", {"pawnName": "Alice"})
+        active_ports = int(tstate.get("activeExternalFeederCount") or 0)
+        bob_st = client.tool_payload("harness/get_pawn_equipment", {"pawnName": "Bob"})
+        cara_st = client.tool_payload("harness/get_pawn_equipment", {"pawnName": "Cara"})
+        job_count = sum(1 for st in (bob_st, cara_st) if st.get("curJob") == "HumanTanker_FeedFromTanker")
+        max_concurrent_feeders = max(max_concurrent_feeders, active_ports, job_count)
+        if max_concurrent_feeders >= 2:
+            break
+
+    finish = play_ticks(client, min_ticks=600, speed="Superfast", chunk_ms=3500)
+    total_ticks += int(finish["advancedTicks"])
 
     after_tank = client.tool_payload("humantanker/get_tank_state", {"pawnName": "Alice"})
     bob = client.tool_payload("harness/get_pawn_equipment", {"pawnName": "Bob"})
@@ -140,6 +157,9 @@ def scenario_direct_pressurized_feeding_from_tanker(client: GabpClient) -> dict:
     bob_food = float(bob.get("foodPct") or 0.0)
     cara_food = float(cara.get("foodPct") or 0.0)
 
+    assert max_concurrent_feeders >= 2, (
+        f"Expected Multi-Feeder Manifold to allow >= 2 concurrent feeders, observed max={max_concurrent_feeders}"
+    )
     assert liters_before - liters_after > 1.0, (
         f"Expected BOTH hungry colonists to drink > 1.0 L from Alice's tank (liters {liters_before} -> {liters_after}, "
         f"bobFood={bob_food:.2f}, caraFood={cara_food:.2f})"
@@ -148,11 +168,12 @@ def scenario_direct_pressurized_feeding_from_tanker(client: GabpClient) -> dict:
         f"Expected BOTH Bob and Cara to gain nutrition > 0.30 from tank (bob={bob_food:.2f}, cara={cara_food:.2f})"
     )
     return {
+        "maxConcurrentFeeders": max_concurrent_feeders,
         "litersBefore": round(liters_before, 2),
         "litersAfter": round(liters_after, 2),
         "bobFood": round(bob_food, 3),
         "caraFood": round(cara_food, 3),
-        "advancedTicks": res["advancedTicks"],
+        "advancedTicks": total_ticks,
     }
 
 
@@ -160,5 +181,5 @@ SCENARIOS = [
     ("BasicTank capacity (10L) doubles to 20L with Compression Valve", scenario_basic_tank_and_compression_valve),
     ("Auto-Feed module consumes stored Milk when food < 30%", scenario_autofeed_feeds_hungry_tanker),
     ("Fermentation module advances Wort fermentation progress", scenario_fermentation_advances_wort),
-    ("Hungry colonists directly feed from Multi-Feeder Milk tanker", scenario_direct_pressurized_feeding_from_tanker),
+    ("Hungry colonists simultaneously feed from Multi-Feeder Milk tanker", scenario_direct_pressurized_feeding_from_tanker),
 ]
