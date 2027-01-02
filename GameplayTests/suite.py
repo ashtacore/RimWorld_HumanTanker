@@ -126,17 +126,18 @@ def scenario_direct_pressurized_feeding_from_tanker(client: GabpClient) -> dict:
     assert liters_before > 0.0, f"Expected Milk stored in Alice's tank, got {fill_res}"
 
     for idx, hungry in enumerate(("Bob", "Cara")):
+        client.tool_payload("harness/set_need", {"pawnName": hungry, "needDefName": "Food", "levelPct": 0.15})
+        # Teleport after lowering Food so StopAll() forces both pawns to evaluate GetFood on tick 1
         client.tool_payload(
             "harness/configure_pawn",
             {"pawnName": hungry, "teleportX": cx + 1 + idx, "teleportZ": cz},
         )
-        client.tool_payload("harness/set_need", {"pawnName": hungry, "needDefName": "Food", "levelPct": 0.15})
 
-    # Poll short Fast chunks first to observe simultaneous Multi-Feeder concurrency (>= 2 active feeders)
+    # Poll short Fast chunks (<= 90 ticks even if focused) to observe simultaneous Multi-Feeder concurrency (>= 2 active feeders)
     max_concurrent_feeders = 0
     total_ticks = 0
-    for _ in range(6):
-        step = play_ticks(client, min_ticks=50, speed="Fast", chunk_ms=1200)
+    for _ in range(12):
+        step = play_ticks(client, min_ticks=30, speed="Fast", chunk_ms=500)
         total_ticks += int(step["advancedTicks"])
         tstate = client.tool_payload("humantanker/get_tank_state", {"pawnName": "Alice"})
         active_ports = int(tstate.get("activeExternalFeederCount") or 0)
